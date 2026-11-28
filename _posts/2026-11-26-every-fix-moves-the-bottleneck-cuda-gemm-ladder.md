@@ -96,7 +96,7 @@ Once HBM quieted down 32×, a new bottleneck appeared on-chip. Sitting between t
 
 > **What Breaks & What Moves in `ncu`**
 > - **Watch out for:** Forgetting the *second* `cuda.syncthreads()` after the compute loop. Without it, fast warps jump to tile `t + 1` and overwrite `sh_memA`/`sh_memB` while slower warps are still reading tile `t`—causing silent numeric corruption.
-> - **Profiler signal:** Global HBM traffic plunges ~32×, while `smsp__warp_issue_stalled_mio_throttle` rises to the top warp stall reason.
+> - **Profiler signal:** `l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum` drops **~20×–22×** (`150M → 6.9M–7.6M`), while `smsp__warp_issue_stalled_mio_throttle` rises to the #1 warp stall reason on all three GPUs.
 {: .prompt-warning }
 
 ### Kernel 4: Why 1D Tiling Got Slower on A100 & H100
@@ -117,9 +117,9 @@ $$I_{\text{HBM}}^{\text{(K4)}} = \mathbf{8.0\text{ FLOPs/byte}}\;\text{(unchange
 
 **Here is where the benchmark surprised me:** T4 stayed flat (`837.0 → 835.4 GFLOP/s`), while **A100 dropped 27% (`4,685 → 3,421 GFLOP/s`) and H100 dropped 32% (`7,503 → 5,134 GFLOP/s`)**.
 
-Looking closely at the kernel explains why:
-1. **Too few warps to hide latency:** Keeping `BM = BN = 32` with `TM = 8` cut each block from **32 warps (1,024 threads)** down to just **4 warps (128 threads)** without raising HBM reuse (still `32×`). On wide A100/H100 SMs, 4 warps per block leave the scheduler with far fewer eligible warps to hide memory latency.
-2. **Register promotion in Numba:** In CUDA C++, `#pragma unroll` turns `thread_results[tm]` into 8 scalar hardware registers. In Numba-CUDA, dynamic indexing into `cuda.local.array` without explicit unrolling can prevent full register promotion, spilling accumulators to Local Memory.
+Looking at the Nsight Compute reports explains why:
+1. **Too few warps per block:** Keeping `BM = BN = 32` with `TM = 8` cut each block from **32 warps (1,024 threads)** down to just **4 warps (128 threads)** without raising HBM reuse (still `32×`).
+2. **Register pressure collapsed occupancy on A100 & H100:** Numba *did* promote `thread_results[0..7]` into hardware registers (**zero Local Memory spills** in `ncu`), but registers/thread doubled from **`32 → 64–70`**. Combined with 4-warp blocks, achieved occupancy plunged from **`93.8% → 35.0%` on A100** and **`92.4% → 33.9%` on H100** (while T4 stayed at **`79.4%`**), leaving `long_scoreboard` as the top stall.
 
 Even when register promotion succeeds, notice the hard floor in $1 + \frac{1}{TM}$: because `shmem_A` still costs 1 load per FMA, **1D tiling can never drop below `1.0` SMEM read per FMA**.
 
@@ -164,7 +164,7 @@ patch_col = (lane_id % patches_per_warp_tile) * TN
 
 <div class="gemm-fig" data-scene="warp"></div>
 
-2. **Transpose `sh_memA` on load to `(BK, BM) = (16, 64)` + 4-float loads ([Moves 1–3](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py#L402-L458)):** Now both `reg_M[0..3]` and `reg_N[0..3]` sit in 4 contiguous adjacent banks—**0 bank conflicts** and **4× fewer MIO load instructions (`0.50 → 0.125 LDS.128 / FMA`)**.
+2. **Transpose `sh_memA` on load to `(BK, BM) = (16, 64)` + 4-float loads ([Moves 1–3](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py#L402-L458)):** Now both `reg_M[0..3]` and `reg_N[0..3]` sit in 4 contiguous adjacent banks—**eliminating the load bank conflicts** (and in CUDA C++, letting the compiler pack 4 scalar reads into one 128-bit `LDS.128` instruction).
 
 **FLOPs / Byte moved (Kernel 6: $BM = BN = 64,\; WM = 16,\; WN = 32$):**
 
@@ -176,7 +176,7 @@ $$I_{\text{HBM}}^{\text{(K6)}} = \mathbf{16.0\text{ FLOPs/byte}}\;\text{(unchang
 
 > **What Breaks & What Moves in `ncu`**
 > - **Watch out for:** Vectorized 4-float loads need explicit tail guards (`if global_a_col + 3 < K`, else scalar fallback) for non-multiple-of-4 shapes. Also, in Numba-CUDA, whether 4 consecutive scalar reads emit one `LDS.128`/`LDG.128` instruction depends on alignment and compiler codegen—always check SASS in `ncu` before assuming vectorization happened.
-> - **Profiler signal:** `l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld` drops to **0**, and LSU/MIO load instruction count drops sharply.
+> - **Profiler signal:** `l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum` drops from **~15.97M → 0** on T4/A100 (and **28.6K** on H100, a **99.8% drop**), while registers/thread fall from **`72–76 → 56–62`**. Notably, `smsp__sass_inst_executed_op_shared_ld.sum` stayed flat at **15.97M** in Numba-CUDA—confirming the compiler kept emitting scalar `LDS.32` loads and that the speedup came from clearing bank conflicts and register pressure.
 {: .prompt-warning }
 
 ---
