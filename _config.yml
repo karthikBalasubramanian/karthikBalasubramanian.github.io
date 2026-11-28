@@ -81,7 +81,9 @@ assets:
 pwa:
   enabled: true
   cache:
-    enabled: true
+    # Disabled so mobile/desktop browsers always receive fresh posts and microsites
+    # without getting stuck on a stale Service Worker cache.
+    enabled: false
     # Do not let the blog's service worker cache the React microsites.
     deny_paths:
       - /child-financial-investment-planner/
