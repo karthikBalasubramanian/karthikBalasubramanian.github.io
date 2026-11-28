@@ -183,19 +183,19 @@
    * ========================================================================= */
   const GPUS = {
     h100: {
-      name: 'H100 SXM5', sms: 132, fp32Tflops: 61.8, bf16Tflops: 989.4,
+      name: 'H100 80GB', sms: 132, fp32Tflops: 61.8, bf16Tflops: 989.4, cublasFp32: 46.3319,
       bwTbs: 3.35, maxSmemKiB: 228, regsPerSm: 65536, maxThreadsPerSm: 2048,
       maxBlocksPerSm: 32, memLabel: 'HBM3', tcLabel: 'BF16 TC', tcShort: 'BF16',
       tcDesc: '4th-gen Tensor Cores (wgmma)'
     },
     a100: {
-      name: 'A100 SXM4', sms: 108, fp32Tflops: 19.5, bf16Tflops: 312.0,
+      name: 'A100 40GB', sms: 108, fp32Tflops: 19.5, bf16Tflops: 312.0, cublasFp32: 13.5464,
       bwTbs: 2.04, maxSmemKiB: 164, regsPerSm: 65536, maxThreadsPerSm: 2048,
       maxBlocksPerSm: 32, memLabel: 'HBM2e', tcLabel: 'BF16 TC', tcShort: 'BF16',
       tcDesc: '3rd-gen Tensor Cores (mma)'
     },
     t4: {
-      name: 'T4 (Colab)', sms: 40, fp32Tflops: 8.1, bf16Tflops: 65.0,
+      name: 'Tesla T4', sms: 40, fp32Tflops: 8.1, bf16Tflops: 65.0, cublasFp32: 2.8284,
       bwTbs: 0.32, maxSmemKiB: 64, regsPerSm: 65536, maxThreadsPerSm: 1024,
       maxBlocksPerSm: 16, memLabel: 'GDDR6', tcLabel: 'FP16 TC', tcShort: 'FP16',
       tcDesc: '2nd-gen Turing Tensor Cores (mma)'
@@ -215,15 +215,14 @@
     invalid_fit:  { BM: 32,  BN: 64,  BK: 16, WM: 64, WN: 32, TM: 8, TN: 8 }
   };
 
+  // Real measured 2048x2048x2048 True FP32 (CUPY_TF32=0) TFLOP/s across T4, A100, H100
   const ROOF_STEPS = [
-    { id: 'R1', name: 'K1 Naive', ai: 0.061, eff: 0.45, note: '33 sectors/warp — 87.5% wasted HBM bus' },
-    { id: 'R2', name: 'K2 Coalesced', ai: 0.40, eff: 0.72, note: '33 → 5 sectors (6.6×), still 0× reuse' },
-    { id: 'R3', name: 'K3 SMEM Tile', ai: 8.0, eff: 0.48, note: '32× HBM reuse — MIO queue stalls under the roof!' },
-    { id: 'R4', name: 'K4 1D Tiled', ai: 8.0, eff: 0.68, note: 'SAME 8.0 FLOP/B! Climbs vertically by cutting MIO (2.0 → 1.125)' },
-    { id: 'R5', name: 'K5 2D Outer', ai: 16.0, eff: 0.76, note: '2× HBM AI + 0.50 rd/FMA, held down by 8×64 warp ribbon' },
-    { id: 'R6', name: 'K6 Warp 16×32', ai: 16.0, eff: 0.86, note: 'SAME 16.0 FLOP/B! Climbs vertically via 72 → 48 warp perimeter' },
-    { id: 'R7', name: 'K7 LDS.128', ai: 16.0, eff: 0.95, note: 'SAME 16.0 FLOP/B! Climbs vertically: 0 bank conflicts + 4× less MIO' },
-    { id: 'R8', name: 'K8 Autotuned', ai: 32.0, eff: 0.94, note: '128×128×16 crosses the FP32 ridge into compute-bound territory!' }
+    { id: 'K1', name: 'Naive', ai: 0.061, tf: { t4: 0.0595, a100: 0.2911, h100: 0.4887 }, ms: { t4: 288.556, a100: 59.021, h100: 35.156 }, note: '33 sectors/warp — 87.5% wasted HBM bus' },
+    { id: 'K2', name: 'Coalesced', ai: 0.40, tf: { t4: 0.2340, a100: 0.7672, h100: 1.2675 }, ms: { t4: 73.412, a100: 22.392, h100: 13.554 }, note: '33 → 5 sectors (2.6×–3.9× speedup), still 0× reuse' },
+    { id: 'K3', name: 'SMEM', ai: 8.0, tf: { t4: 0.8370, a100: 4.6851, h100: 7.5029 }, ms: { t4: 20.525, a100: 3.667, h100: 2.290 }, note: '32× HBM reuse (3.6×–6.1× jump!) — MIO queue saturates' },
+    { id: 'K4', name: '1D Tiled', ai: 8.0, tf: { t4: 0.8354, a100: 3.4211, h100: 5.1344 }, ms: { t4: 20.566, a100: 5.022, h100: 3.346 }, note: 'REAL SURPRISE: 4 warps/blk + Numba local.array reg pressure dips on A100/H100!' },
+    { id: 'K5', name: '2D Tiled', ai: 16.0, tf: { t4: 1.2960, a100: 4.9858, h100: 8.3517 }, ms: { t4: 13.256, a100: 3.446, h100: 2.057 }, note: '64×64×16 doubles HBM AI to 16.0 FLOP/B + 0.50 rd/FMA' },
+    { id: 'K6', name: 'Warp+Vec', ai: 16.0, tf: { t4: 1.7533, a100: 5.5261, h100: 10.0624 }, ms: { t4: 9.799, a100: 3.109, h100: 1.707 }, note: 'SAME 16.0 FLOP/B! Climbs vertically via 16×32 warps + transposed sh_memA' }
   ];
 
   function evaluateConfig(cfg, gpu) {
@@ -386,25 +385,28 @@
    * ========================================================================= */
   const SCENES = {
     'roofline-twist': {
-      title: 'The Roofline Plot Twist — Moving Right vs. Climbing Vertically Under the Roof',
+      title: 'Measured 3-GPU Roofline (2048³, True FP32) — Moving Right vs. Moving Vertically',
       hasGpuBar: true,
       hasStepBar: true,
       toggles: [{ key: 'showTC', label: 'Show Tensor Core Roof' }],
       render(ctx, W, H, t, pal, inst) {
         const gpu = GPUS[inst.gpuKey];
         const showTC = inst.toggles.showTC;
-        const stepIdx = inst.stepIdx;
+        const stepIdx = Math.min(inst.stepIdx, ROOF_STEPS.length - 1);
         const step = ROOF_STEPS[stepIdx];
-        inst.setCaption(`${step.id} (${step.name}): ${step.note}`);
+        const curTf = step.tf[inst.gpuKey];
+        const curMs = step.ms[inst.gpuKey];
+        const curPct = (100 * curTf / gpu.cublasFp32).toFixed(1);
+        inst.setCaption(`${gpu.name} · ${step.id} ${step.name}: ${curMs.toFixed(2)} ms · ${(curTf * 1000).toFixed(1)} GFLOP/s (${curPct}% cuBLAS) — ${step.note}`);
 
         const ridgeFP32 = gpu.fp32Tflops / gpu.bwTbs;
         const ridgeTC = gpu.bf16Tflops / gpu.bwTbs;
         const pL = 54, pR = W - 24, pT = 30, pB = H - 38;
         const pw = pR - pL, ph = pB - pT;
 
-        const xMin = 0.04, yMin = 0.1;
+        const xMin = 0.04, yMin = 0.03;
         const minLogX = Math.log10(xMin);
-        const maxLogX = Math.log10(showTC ? 512 : 96);
+        const maxLogX = Math.log10(showTC ? 512 : 64);
         const minLogY = Math.log10(yMin);
         const maxLogY = Math.log10(showTC ? Math.max(1700, gpu.bf16Tflops * 2.2) : Math.max(120, gpu.fp32Tflops * 2.1));
 
@@ -416,7 +418,7 @@
 
         // Grid
         ctx.strokeStyle = pal.grid; ctx.lineWidth = 1;
-        const xTicks = showTC ? [0.1, 1, 8, 16, 32, 100, 300] : [0.1, 1, 8, 16, 32, 64];
+        const xTicks = showTC ? [0.1, 1, 8, 16, 32, 100, 300] : [0.1, 1, 8, 16, 32];
         xTicks.forEach(v => {
           const x = xOf(v);
           if (x > pL && x < pR) {
@@ -425,13 +427,13 @@
             ctx.fillText(v < 1 ? v.toFixed(1) : `${v}`, x, pB + 14);
           }
         });
-        const yTicks = showTC ? [0.1, 1, 10, 100, 1000] : [0.1, 1, 10, 50];
+        const yTicks = showTC ? [0.1, 1, 10, 100, 1000] : [0.05, 0.1, 0.5, 1, 5, 10, 50];
         yTicks.forEach(v => {
           const y = yOf(v);
           if (y >= pT && y <= pB) {
             ctx.beginPath(); ctx.moveTo(pL, y); ctx.lineTo(pR, y); ctx.stroke();
-            ctx.fillStyle = pal.muted; ctx.font = '700 9.5px JetBrains Mono, monospace'; ctx.textAlign = 'right';
-            ctx.fillText(v < 1 ? v.toFixed(1) : `${v}`, pL - 7, y + 3);
+            ctx.fillStyle = pal.muted; ctx.font = '700 9px JetBrains Mono, monospace'; ctx.textAlign = 'right';
+            ctx.fillText(v < 1 ? `${v}` : `${v}`, pL - 7, y + 3);
           }
         });
 
@@ -446,21 +448,21 @@
         ctx.strokeStyle = pal.panelBorder; ctx.lineWidth = 1.4;
         ctx.beginPath(); ctx.moveTo(pL, pT); ctx.lineTo(pL, pB); ctx.lineTo(pR, pB); ctx.stroke();
         ctx.fillStyle = pal.muted; ctx.font = '700 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText('Exact HBM Arithmetic Intensity (FLOPs/B, log) · Vertical gap below roof = conceptual stall headroom (not measured)', pL + pw / 2, H - 8);
+        ctx.fillText('Exact HBM Arithmetic Intensity (FLOPs/B, log) · Measured 2048³ True FP32 TFLOP/s (CUPY_TF32=0)', pL + pw / 2, H - 8);
         ctx.save(); ctx.translate(15, pT + ph / 2); ctx.rotate(-Math.PI / 2);
-        ctx.fillText('Roofline Ceiling TFLOP/s (log)', 0, 0); ctx.restore();
+        ctx.fillText('Measured TFLOP/s (log)', 0, 0); ctx.restore();
 
-        // Highlight the two VERTICAL climbs (at x=8 and x=16) with glowing vertical pillars!
+        // Highlight the two vertical bands (x=8 K3->K4 dip, x=16 K5->K6 climb)
         const climb8X = xOf(8.0);
         const climb16X = xOf(16.0);
         [
-          { x: climb8X, label: 'Vertical Climb #1 (MIO)', active: stepIdx === 2 || stepIdx === 3 },
-          { x: climb16X, label: 'Vertical Climb #2 (Warp/LDS.128)', active: stepIdx >= 4 && stepIdx <= 6 }
+          { x: climb8X, label: 'K3→K4: Numba 1D Dip (8 F/B)', active: stepIdx === 2 || stepIdx === 3, warn: stepIdx === 3, align: 'center', bx: Math.min(climb8X, pR - 230) },
+          { x: climb16X, label: 'K5→K6: Vertical Climb (16 F/B)', active: stepIdx === 4 || stepIdx === 5, warn: false, align: 'right', bx: Math.min(climb16X - 14, pR - 215) }
         ].forEach(cl => {
-          ctx.fillStyle = cl.active ? pal.warpBg : (inst.light ? 'rgba(124,58,237,0.05)' : 'rgba(167,139,250,0.06)');
+          ctx.fillStyle = cl.active ? (cl.warn ? pal.hbmBg : pal.warpBg) : (inst.light ? 'rgba(124,58,237,0.05)' : 'rgba(167,139,250,0.06)');
           ctx.fillRect(cl.x - 10, pT + 14, 20, ph - 14);
           if (cl.active) {
-            drawBadge(ctx, cl.x, pT + 4, cl.label, pal.warpBg, pal.warp, 'center', pal.bg);
+            drawBadge(ctx, cl.bx, pT + 4, cl.label, cl.warn ? pal.hbmBg : pal.warpBg, cl.warn ? pal.hbm : pal.warp, cl.align, pal.bg);
           }
         });
 
@@ -478,30 +480,41 @@
           ctx.restore();
         }
 
-        // Main FP32 Roof
-        ctx.strokeStyle = pal.smem; ctx.lineWidth = 2.6;
+        // Main FP32 Datasheet Roof
+        ctx.strokeStyle = pal.smem; ctx.lineWidth = 2.4;
         ctx.beginPath();
         ctx.moveTo(xOf(bwStartX), yOf(bwStartY));
         ctx.lineTo(rxFP32, yOf(gpu.fp32Tflops));
         ctx.lineTo(pR, yOf(gpu.fp32Tflops));
         ctx.stroke();
 
+        // Measured cuBLAS FP32 horizontal reference line!
+        const yCublas = yOf(gpu.cublasFp32);
+        ctx.save();
+        ctx.strokeStyle = pal.reg; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+        ctx.beginPath(); ctx.moveTo(pL, yCublas); ctx.lineTo(pR, yCublas); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = pal.reg; ctx.font = '700 9.5px JetBrains Mono, monospace'; ctx.textAlign = 'right';
+        ctx.fillText(`Measured cuBLAS FP32: ${gpu.cublasFp32.toFixed(2)} TF`, pR - 6, yCublas + 12);
+        ctx.restore();
+
         // FP32 Ridge line
         ctx.strokeStyle = pal.gold; ctx.lineWidth = 1.1; ctx.setLineDash([3, 3]);
         ctx.beginPath(); ctx.moveTo(rxFP32, yOf(gpu.fp32Tflops)); ctx.lineTo(rxFP32, pB); ctx.stroke();
         ctx.setLineDash([]);
         ctx.fillStyle = pal.smem; ctx.font = '700 10px JetBrains Mono, monospace'; ctx.textAlign = 'right';
-        ctx.fillText(`${gpu.name} FP32 ${gpu.fp32Tflops} TF`, pR - 6, yOf(gpu.fp32Tflops) - 6);
+        ctx.fillText(`${gpu.name} Peak FP32 ${gpu.fp32Tflops} TF`, pR - 6, yOf(gpu.fp32Tflops) - 6);
         ctx.fillStyle = pal.gold; ctx.textAlign = 'left';
-        ctx.fillText(`FP32 Ridge ${ridgeFP32.toFixed(1)}`, Math.min(pR - 92, rxFP32 + 5), pB - 7);
+        ctx.fillText(`Ridge ${ridgeFP32.toFixed(1)}`, Math.min(pR - 72, rxFP32 + 5), pB - 7);
 
-        // Connected staircase trajectory R1 -> R8
-        const pts = ROOF_STEPS.map(s => {
-          const ceil = Math.min(gpu.fp32Tflops, s.ai * gpu.bwTbs);
-          return { x: xOf(s.ai), y: yOf(Math.max(yMin * 1.08, ceil * s.eff)), s };
-        });
+        // Connected measured trajectory K1 -> K6
+        const pts = ROOF_STEPS.map(s => ({
+          x: xOf(s.ai),
+          y: yOf(s.tf[inst.gpuKey]),
+          s
+        }));
 
-        ctx.strokeStyle = pal.reg; ctx.lineWidth = 2;
+        ctx.strokeStyle = pal.reg; ctx.lineWidth = 2.2;
         ctx.beginPath();
         pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else if (i <= stepIdx) ctx.lineTo(p.x, p.y); });
         ctx.stroke();
@@ -525,21 +538,23 @@
         pts.forEach((p, i) => {
           const isCur = i === stepIdx;
           const isPast = i < stepIdx;
+          const isDip = i === 3 && p.s.tf[inst.gpuKey] < pts[2].s.tf[inst.gpuKey];
           ctx.save();
-          if (isCur) { ctx.shadowColor = pal.gold; ctx.shadowBlur = 14; }
-          ctx.fillStyle = isCur ? pal.gold : isPast ? pal.reg : pal.muted;
-          ctx.beginPath(); ctx.arc(p.x, p.y, isCur ? 6.5 : 4, 0, Math.PI * 2); ctx.fill();
+          if (isCur) { ctx.shadowColor = isDip ? pal.hbm : pal.gold; ctx.shadowBlur = 14; }
+          ctx.fillStyle = isCur ? (isDip ? pal.hbm : pal.gold) : isPast ? (isDip ? pal.hbm : pal.reg) : pal.muted;
+          ctx.beginPath(); ctx.arc(p.x, p.y, isCur ? 6.5 : 4.2, 0, Math.PI * 2); ctx.fill();
           if (isCur) { ctx.strokeStyle = pal.bg; ctx.lineWidth = 1.8; ctx.stroke(); }
           ctx.restore();
         });
 
-        // Opaque active callout pill
+        // Opaque active callout pill showing exact measured TFLOP/s & % cuBLAS!
         const cur = pts[stepIdx];
-        const lbl = `${step.id} · ${step.name} (${step.ai < 1 ? step.ai.toFixed(2) : step.ai.toFixed(1)} FLOP/B)`;
+        const tfStr = curTf < 1 ? `${(curTf * 1000).toFixed(0)} GF/s` : `${curTf.toFixed(2)} TF/s`;
+        const lbl = `${step.id} ${step.name}: ${tfStr} (${curPct}% cuBLAS)`;
         ctx.save();
         ctx.font = '800 10.5px JetBrains Mono, monospace';
         const pillW = ctx.measureText(lbl).width + 16, pillH = 21;
-        let px = cur.x > pL + pw * 0.5 ? cur.x - pillW - 12 : cur.x + 12;
+        let px = cur.x > pL + pw * 0.48 ? cur.x - pillW - 12 : cur.x + 12;
         px = Math.max(pL + 6, Math.min(pR - pillW - 6, px));
         let py = cur.y + 10;
         if (py + pillH > pB - 20) py = cur.y - pillH - 10;
@@ -1335,7 +1350,7 @@
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'gemm-fig-btn' + (idx === inst.stepIdx ? ' active' : '');
-        b.textContent = `${s.id} ${s.name.split(' ')[1]}`;
+        b.textContent = `${s.id} ${s.name}`;
         b.addEventListener('click', () => {
           inst.stepIdx = idx;
           sBar.querySelectorAll('[data-stepbtn]').forEach((x, j) => x.classList.toggle('active', j === idx));

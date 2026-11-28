@@ -1210,7 +1210,7 @@
             <canvas id="rooflineCanvas" aria-label="Animated GPU Roofline model plot"></canvas>
           </div>
           <div class="roofline-note" id="rooflineNote">
-            <strong>Analytical model (not measured GPU runs):</strong> Ceilings = official NVIDIA datasheet specs; X-axis = exact closed-form HBM AI from <code>my_matmul_kernels.py</code>; dot height below roof illustrates on-chip stall headroom from CUDA literature.
+            <strong>Real 2048³ True FP32 runs (T4 / A100 / H100, <code>CUPY_TF32=0</code>):</strong> K1–K6 &amp; cuBLAS FP32 line are measured via Modal (<a href="https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/README.md" target="_blank" rel="noopener">benchmark data ↗</a>); Rung 8 autotuner dot shows analytical projection.
           </div>
         </div>
 
@@ -3516,18 +3516,44 @@ for i in range(TM):
     /* =========================================================================
      * 8. Live Animated Log-Log Roofline Plot
      * ========================================================================= */
+    // Measured 2048x2048x2048 True FP32 (CUPY_TF32=0) TFLOP/s on T4, A100, H100
+    const MEASURED_TF = {
+      cublas: { t4: 2.8284, a100: 13.5464, h100: 46.3319 },
+      byRung: [
+        { t4: 0.0595, a100: 0.2911, h100: 0.4887 }, // K1 Naive
+        { t4: 0.2340, a100: 0.7672, h100: 1.2675 }, // K2 Coalesced
+        { t4: 0.8370, a100: 4.6851, h100: 7.5029 }, // K3 SMEM
+        { t4: 0.8354, a100: 3.4211, h100: 5.1344 }, // K4 1D
+        { t4: 1.2960, a100: 4.9858, h100: 8.3517 }, // K5 2D
+        { t4: 1.7533, a100: 5.5261, h100: 10.0624 }, // K6 Warp (combined K6 kernel)
+        { t4: 1.7533, a100: 5.5261, h100: 10.0624 }  // K7 Vec (same K6 kernel)
+      ]
+    };
+
+    function getRungTargetTf(idx, gpuKey) {
+      const gpu = GPUS[gpuKey];
+      if (idx < MEASURED_TF.byRung.length) return MEASURED_TF.byRung[idx][gpuKey];
+      if (idx === 7) {
+        const ev = evaluateConfig(state.cfg, gpu);
+        if (!ev.valid) return 0.04;
+        return Math.min(MEASURED_TF.cublas[gpuKey] * 0.9, Math.min(gpu.fp32Tflops, ev.hbmAI * gpu.bwTbs) * 0.35);
+      }
+      return MEASURED_TF.cublas[gpuKey];
+    }
+
     function renderRoofline(ctx, W, H, pal) {
       const gpu = GPUS[state.gpuKey];
       const showTC = state.showTensorRoof;
       const ridgeFP32 = gpu.fp32Tflops / gpu.bwTbs;
       const ridgeBF16 = gpu.bf16Tflops / gpu.bwTbs;
+      const cublasTf = MEASURED_TF.cublas[state.gpuKey];
 
       const pL = 44, pR = W - 16, pT = 24, pB = H - 30;
       const pw = pR - pL, ph = pB - pT;
 
-      // Log10 bounds (extra top headroom so TC & FP32 labels never clip top edge)
+      // Log10 bounds (yMin=0.03 so T4 Naive 0.0595 TF plots cleanly to scale!)
       const xMinVal = 0.04;
-      const yMinVal = 0.1;
+      const yMinVal = 0.03;
       const minLogX = Math.log10(xMinVal);
       const maxLogX = Math.log10(showTC ? 512 : 128);
       const minLogY = Math.log10(yMinVal);
@@ -3558,7 +3584,7 @@ for i in range(TM):
         }
       });
 
-      const yTicks = showTC ? [0.1, 1, 10, 100, 1000] : [0.1, 1, 10, 50];
+      const yTicks = showTC ? [0.1, 1, 10, 100, 1000] : [0.05, 0.1, 1, 10, 50];
       yTicks.forEach(v => {
         const y = yOf(v);
         if (y >= pT && y <= pB) {
@@ -3566,7 +3592,7 @@ for i in range(TM):
           ctx.fillStyle = pal.muted;
           ctx.font = '600 9px JetBrains Mono, monospace';
           ctx.textAlign = 'right';
-          ctx.fillText(v < 1 ? v.toFixed(1) : `${v}`, pL - 5, y + 3);
+          ctx.fillText(v < 1 ? `${v}` : `${v}`, pL - 5, y + 3);
         }
       });
 
@@ -3585,7 +3611,7 @@ for i in range(TM):
       ctx.save();
       ctx.translate(12, pT + ph / 2);
       ctx.rotate(-Math.PI / 2);
-      ctx.fillText('TFLOP/s (log)', 0, 0);
+      ctx.fillText('Measured TF/s', 0, 0);
       ctx.restore();
 
       // Shaded memory-bound vs compute-bound split at FP32 ridge
@@ -3595,7 +3621,7 @@ for i in range(TM):
       ctx.fillStyle = isLight() ? 'rgba(5, 150, 105, 0.05)' : 'rgba(52, 211, 153, 0.06)';
       ctx.fillRect(rxFP32, pT, Math.max(0, pR - rxFP32), ph);
 
-      // Optional BF16/FP16 Tensor Core Roof (dashed violet — shares exact bandwidth diagonal!)
+      // Optional BF16/FP16 Tensor Core Roof
       if (showTC) {
         ctx.save();
         ctx.strokeStyle = pal.warp;
@@ -3610,7 +3636,7 @@ for i in range(TM):
         ctx.fillStyle = pal.warp;
         ctx.font = '700 9.5px JetBrains Mono, monospace';
         ctx.textAlign = 'right';
-        ctx.fillText(`${gpu.tcLabel} ${gpu.bf16Tflops.toFixed(0)} TF (ridge ${ridgeBF16.toFixed(0)})`, pR - 4, Math.max(pT + 9, yOf(gpu.bf16Tflops) - 5));
+        ctx.fillText(`${gpu.tcLabel} ${gpu.bf16Tflops.toFixed(0)} TF`, pR - 4, Math.max(pT + 9, yOf(gpu.bf16Tflops) - 5));
         ctx.restore();
       }
 
@@ -3622,6 +3648,20 @@ for i in range(TM):
       ctx.lineTo(rxFP32, yOf(gpu.fp32Tflops));
       ctx.lineTo(pR, yOf(gpu.fp32Tflops));
       ctx.stroke();
+
+      // Measured cuBLAS FP32 dashed line
+      const yCub = yOf(cublasTf);
+      ctx.save();
+      ctx.strokeStyle = pal.reg;
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(pL, yCub); ctx.lineTo(pR, yCub); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = pal.reg;
+      ctx.font = '700 8.5px JetBrains Mono, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`cuBLAS ${cublasTf.toFixed(1)} TF`, pR - 4, yCub + 10);
+      ctx.restore();
 
       // FP32 Ridge vertical dashed line & label
       ctx.strokeStyle = pal.gold;
@@ -3636,23 +3676,19 @@ for i in range(TM):
       ctx.fillStyle = pal.smem;
       ctx.font = '700 9.5px JetBrains Mono, monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(`FP32 ${gpu.fp32Tflops} TF`, pR - 4, yOf(gpu.fp32Tflops) - 5);
+      ctx.fillText(`Peak ${gpu.fp32Tflops} TF`, pR - 4, yOf(gpu.fp32Tflops) - 5);
 
-      // Place Ridge label cleanly on bottom-right of vertical line so it never collides with FP32 ceiling label
       ctx.fillStyle = pal.gold;
       ctx.textAlign = 'left';
       const ridgeLblX = Math.min(pR - 58, rxFP32 + 4);
       ctx.fillText(`Ridge ${ridgeFP32.toFixed(1)}`, ridgeLblX, pB - 6);
 
-      // Breadcrumb dots for Rungs 1..8
-      RUNGS.slice(0, 8).forEach((r, idx) => {
-        const ai = idx === 7 ? evaluateConfig(state.cfg, gpu).hbmAI : r.hbmAI;
-        const ceilTf = Math.min(gpu.fp32Tflops, ai * gpu.bwTbs);
-        const effTf = Math.max(0.11, ceilTf * r.stallFactor);
-        const px = xOf(ai);
-        const py = yOf(effTf);
+      // Breadcrumb dots for measured K1..K6
+      RUNGS.slice(0, 6).forEach((r, idx) => {
+        const px = xOf(r.hbmAI);
+        const py = yOf(getRungTargetTf(idx, state.gpuKey));
         ctx.fillStyle = idx === state.rungIdx ? pal.gold : idx < state.rungIdx ? pal.reg : pal.muted;
-        ctx.globalAlpha = idx === state.rungIdx ? 0.3 : 0.7;
+        ctx.globalAlpha = idx === state.rungIdx ? 0.3 : 0.75;
         ctx.beginPath();
         ctx.arc(px, py, 3.2, 0, Math.PI * 2);
         ctx.fill();
@@ -3661,12 +3697,11 @@ for i in range(TM):
 
       // Smoothly animated active kernel operating point!
       const curCeil = Math.min(gpu.fp32Tflops, state.roofCurAI * gpu.bwTbs);
-      const curYVal = Math.max(0.11, curCeil * state.roofCurEff);
+      const curYVal = Math.max(yMinVal * 1.05, state.roofCurEff);
       const cx = xOf(state.roofCurAI);
       const cy = yOf(curYVal);
       const ceilY = yOf(curCeil);
 
-      // Vertical gap line showing stall headroom below HBM/FP32 roof
       if (cy - ceilY > 4) {
         ctx.strokeStyle = pal.hbm;
         ctx.lineWidth = 1.4;
@@ -3678,7 +3713,6 @@ for i in range(TM):
         ctx.setLineDash([]);
       }
 
-      // Glowing active dot
       ctx.save();
       ctx.shadowColor = pal.gold;
       ctx.shadowBlur = 14;
@@ -3691,9 +3725,14 @@ for i in range(TM):
       ctx.stroke();
       ctx.restore();
 
-      // Active label pill (opaque background so slope/dots never bleed through text!)
-      const regime = state.roofCurAI >= ridgeFP32 ? 'Compute-Bound' : 'Memory-Bound';
-      const lbl = `R${state.rungIdx + 1}: ${state.roofCurAI < 1 ? state.roofCurAI.toFixed(2) : state.roofCurAI.toFixed(1)} F/B (${regime})`;
+      // Active label pill with measured TFLOP/s & % cuBLAS!
+      const pctCub = (100 * curYVal / cublasTf).toFixed(1);
+      const tfLabel = curYVal < 1 ? `${(curYVal * 1000).toFixed(0)} GF/s` : `${curYVal.toFixed(2)} TF/s`;
+      const lbl = state.rungIdx <= 6
+        ? `R${state.rungIdx + 1}: ${tfLabel} (${pctCub}% cuBLAS)`
+        : state.rungIdx === 7
+          ? `R8: ${state.roofCurAI.toFixed(1)} F/B (est)`
+          : `cuBLAS FP32: ${cublasTf.toFixed(1)} TF/s`;
       ctx.save();
       ctx.font = '800 9.5px JetBrains Mono, monospace';
       const tw = ctx.measureText(lbl).width;
@@ -4001,18 +4040,18 @@ for i in range(TM):
         state.simTime += dt * state.speed;
       }
 
-      // Smoothly lerp Roofline operating dot toward current rung's target
+      // Smoothly lerp Roofline operating dot toward current rung's measured TFLOP/s target
       const rung = RUNGS[state.rungIdx];
       const gpu = GPUS[state.gpuKey];
       const targetAI = rung.id === 'autotune' ? evaluateConfig(state.cfg, gpu).hbmAI : rung.hbmAI;
-      const targetEff = rung.id === 'autotune'
-        ? (evaluateConfig(state.cfg, gpu).valid ? 0.94 : 0.12)
-        : rung.stallFactor;
+      const targetTf = getRungTargetTf(state.rungIdx, state.gpuKey);
       // Log-space interpolation feels buttery on a log-log Roofline!
       const logCur = Math.log10(Math.max(0.04, state.roofCurAI));
       const logTgt = Math.log10(Math.max(0.04, targetAI));
       state.roofCurAI = Math.pow(10, logCur + (logTgt - logCur) * Math.min(1, dt * 8));
-      state.roofCurEff += (targetEff - state.roofCurEff) * Math.min(1, dt * 8);
+      const logCurY = Math.log10(Math.max(0.03, state.roofCurEff));
+      const logTgtY = Math.log10(Math.max(0.03, targetTf));
+      state.roofCurEff = Math.pow(10, logCurY + (logTgtY - logCurY) * Math.min(1, dt * 8));
 
       const pal = getPal();
       // Clear & render main rung simulation
