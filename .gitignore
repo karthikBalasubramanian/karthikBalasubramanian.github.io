@@ -13,3 +13,4 @@ dist
 vendor
 .jekyll-cache
 assets/js/dist
+.agents/
