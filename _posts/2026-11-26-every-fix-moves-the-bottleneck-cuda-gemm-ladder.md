@@ -21,7 +21,7 @@ Starting from the simplest kernel you'd naturally write and stepping up one opti
 2. **An optimization that helps on paper can get slower in practice.** On A100 and H100, my 1D tiled kernel (Kernel 4) actually ran **27%–32% slower** than Kernel 3 in Numba-CUDA—and digging into why taught me a lot about warps and registers.
 3. **Faster GPUs widen the gap to cuBLAS.** Running the exact same Kernel 6 from T4 → A100 → H100 made it **5.7× faster** (`1.75 → 10.06 TFLOP/s`), yet its share of true-FP32 cuBLAS **dropped from 62.0% → 40.8% → 21.7%**, echoing what we saw on paper in Part 2.
 
-To keep the math grounded in the measurements, we'll track **two** FP32 numbers ($4\text{ bytes/float}$, $1\text{ FMA} = 2\text{ FLOPs}$) for every kernel—**$I_{\text{HBM}}$** (FLOPs per HBM byte) and **$I_{\text{SMEM}}$** (FLOPs per on-chip SMEM byte)—right alongside the measured T4, A100, and H100 timings.
+To keep the math grounded in the measurements, we'll track **two** 32-bit floating-point (`FP32`, $4\text{ bytes/float}$, $1\text{ FMA} = 2\text{ FLOPs}$) numbers for every kernel—**$I_{\text{HBM}}$** (FLOPs per HBM byte) and **$I_{\text{SMEM}}$** (FLOPs per on-chip SMEM byte)—right alongside the measured T4, A100, and H100 timings.
 
 <div class="gemm-fig" data-scene="roofline-twist" data-step="5"></div>
 
@@ -198,12 +198,22 @@ Because Numba freezes shared and local array shapes at compile time, [`make_warp
 
 ---
 
-## Measured Results Across 3 GPU Generations (`2048 × 2048 × 2048`, True FP32)
+## Measured Results vs. Theoretical Speed-of-Light (`2048 × 2048 × 2048`, True FP32)
 
-All timings below are median of 10 CUDA-event iterations after 3 warmups (`CUPY_TF32=0`, verified against `cp.matmul`), alongside exact analytical FP32 intensities for [`my_matmul_kernels.py`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py):
+Before looking at the measured timings, it helps to compute the **theoretical Speed-of-Light (SOL)** floor from [Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/)—the fastest a `2048³` FP32 matmul ($2 \times 2048^3 \approx 17.18\text{ GFLOPs}$) could ever run if every FP32 CUDA core stayed 100% busy with zero overhead:
+
+$$T_{\text{SOL}} = \frac{2 \times 2048^3}{\text{Peak FP32 FLOP/s}} = \frac{17.18\text{ GFLOPs}}{\text{Peak FP32 FLOP/s}}$$
+
+Using each GPU's datasheet FP32 CUDA-core boost peak (`SMs × FP32 cores/SM × 2 FLOPs/FMA × boost clock`):
+- **Tesla T4 (SM 7.5):** $40 \times 64 \times 2 \times 1.59\text{ GHz} \approx \mathbf{8.1\text{ TFLOP/s}} \implies T_{\text{SOL}} \approx \mathbf{2.12\text{ ms}}$ (`2,121 µs`)
+- **A100-SXM4 (SM 8.0):** $108 \times 64 \times 2 \times 1.41\text{ GHz} \approx \mathbf{19.5\text{ TFLOP/s}} \implies T_{\text{SOL}} \approx \mathbf{0.88\text{ ms}}$ (`881 µs`)
+- **H100 SXM5 (SM 9.0):** $132 \times 128 \times 2 \times 1.98\text{ GHz} \approx \mathbf{66.9\text{ TFLOP/s}} \implies T_{\text{SOL}} \approx \mathbf{0.26\text{ ms}}$ (`257 µs`; or `278 µs` at the `1.83 GHz` / `61.8 TF` clock used in Part 2)
+
+Here is how every kernel in [`my_matmul_kernels.py`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py) stacks up against both that physical floor and measured `cuBLAS FP32` (median of 10 CUDA-event iterations after 3 warmups, `CUPY_TF32=0`, verified against `cp.matmul`):
 
 | Rung | Kernel | HBM FLOP/B | On-Chip SMEM FLOP/B | Tesla T4 (SM 7.5) | A100-SXM4 (SM 8.0) | H100 HBM3 (SM 9.0) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **SOL** | **FP32 CUDA-Core Peak (100% SOL)** | — | — | **2.12 ms** · 8,100 GF/s | **0.88 ms** · 19,500 GF/s | **0.26 ms** · 66,900 GF/s |
 | **Ref** | **cuBLAS FP32 (`CUPY_TF32=0`)** | — | — | **6.074 ms** · 2,828 GF/s (100%) | **1.268 ms** · 13,546 GF/s (100%) | **0.371 ms** · 46,332 GF/s (100%) |
 | **01** | [`my_naive_matmul`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py#L21-L36) | `0.06` | — *(33 sec/warp)* | 288.56 ms · 59.5 GF/s (2.1%) | 59.02 ms · 291.1 GF/s (2.1%) | 35.16 ms · 488.7 GF/s (1.1%) |
 | **02** | [`my_mem_coalesced_matmul`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py#L38-L63) | `0.40` | — *(5 sec/warp)* | 73.41 ms · 234.0 GF/s (8.3%) | 22.39 ms · 767.2 GF/s (5.7%) | 13.55 ms · 1,267.5 GF/s (2.7%) |
@@ -214,6 +224,8 @@ All timings below are median of 10 CUDA-event iterations after 3 warmups (`CUPY_
 | **Gain** | **Kernel 6 vs. Kernel 1** | **262×** | — | **29.4× faster** | **19.0× faster** | **20.6× faster** |
 {: .table .table-bordered .table-striped .kb-ladder-table }
 
+*Note: Percentages in parentheses are relative to measured `cuBLAS FP32`. Against theoretical FP32 boost peak, even `cuBLAS` lands at **69.5%** on A100 (`1.27` vs. `0.88 ms`) and **69.3%** on H100 (`0.37` vs. `0.26 ms`), and **34.9%** on T4 (`6.07` vs. `2.12 ms`, where T4's 70W power budget throttles sustained clocks well below 1.59 GHz boost). Kernel 6 reaches **21.6% / 28.3% / 15.0%** of theoretical peak across T4 / A100 / H100.*
+
 ---
 
 ## 5. Why Faster GPUs Widen the Gap to cuBLAS — And Where Custom Kernels Win
@@ -223,10 +235,9 @@ If your hand-written FP32 kernel doesn't come close to `cuBLAS`, that's complete
 - **A100 SXM4:** `40.8%` of cuBLAS (`5.53` vs. `13.55 TFLOP/s`)
 - **H100 HBM3:** `21.7%` of cuBLAS (`10.06` vs. `46.33 TFLOP/s`)
 
-Even though our *exact same* Kernel 6 ran **5.7× faster** on H100 than on T4, cuBLAS FP32 scaled **16.4×** across those three generations—matching what we talked about in [Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/). Keeping Hopper's pipelines busy takes lower-level features Numba-CUDA doesn't easily expose:
-1. **CUDA C++ vectorization & unrolling:** explicit `reinterpret_cast<float4*>`, `#pragma unroll`, and `WMITER × WNITER` warp sub-tiling.
-2. **Asynchronous multi-stage pipelining (`cp.async` / Hopper TMA) + XOR-swizzled SMEM:** overlapping tile `t + 1`'s HBM fetch behind tile `t`'s math.
-3. **Tensor Cores (`mma` / Hopper `wgmma`):** H100's BF16 Tensor Cores reach **989.4 TFLOP/s**—another **16×** above FP32 CUDA cores.
+Even though our *exact same* Kernel 6 ran **5.7× faster** on H100 than on T4, cuBLAS FP32 scaled **16.4×** across those three generations—matching what we talked about in [Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/). Keeping Hopper's pipelines busy takes lower-level control that Numba-CUDA doesn't easily expose:
+1. **Explicit vectorization & loop unrolling in CUDA C++:** forcing 128-bit vector loads/stores and full loop unrolling instead of hoping the compiler infers them from scalar loops.
+2. **Overlapping memory loads with math:** fetching tile `t + 1` from HBM asynchronously in the background while the SM is still multiplying tile `t`, instead of waiting at a barrier between every tile.
 
 So where do custom kernels actually pay off in real models? **When a GEMM doesn't live alone.**
 
@@ -236,7 +247,15 @@ Look at [Phase 3 of Kernel 6](https://github.com/karthikBalasubramanian/Kernel-E
 
 <div class="gemm-fig" data-scene="fusion"></div>
 
-That single habit—**never round-trip an intermediate tensor to HBM when it is already on-chip**—is what sets up the next steps I'm excited to explore in this series: **CUDA C++ / Triton / CuTe** (closing that H100 gap without drowning in index math) and **FlashAttention** (fusing Softmax between two GEMMs so the $N \times N$ attention score matrix never touches HBM at all).
+Keeping data on-chip once you've paid to load it is the habit that carries into everything that comes next—especially when we look at the fastest math units on the die.
+
+### What's Next: Crossing From CUDA Cores to Tensor Cores
+
+Everything we built in this post ran on standard 32-bit floating-point CUDA cores. On H100, we climbed from **35.16 ms** down to **1.71 ms**—with `cuBLAS` at **0.371 ms** (`371 µs`) and the physical CUDA-core Speed-of-Light sitting at **0.26 ms** (`257 µs` at `66.9 TFLOP/s`).
+
+Yet sitting on the exact same chip, right next to those CUDA cores, are the **Tensor Cores**. By trading a bit of decimal precision (using lower-precision 16-bit numbers that preserve the numeric range), their theoretical throughput jumps **7× to 16× higher**—up to **989 TFLOP/s** on H100—dropping the theoretical floor for that same `2048³` matmul from **`257 µs` down to `17 µs`**.
+
+The catch is that our one-number-at-a-time `a * b` loop can't touch a single Tensor Core. Instead of each thread multiplying individual scalars, groups of threads have to cooperate to feed whole mini-matrices into the Tensor Cores at once—and keep them fed at an even higher Roofline ridge. Exploring how Tensor Core math actually works, and how we program it from first principles, is where I'm headed next in **Part 4**.
 
 ---
 
