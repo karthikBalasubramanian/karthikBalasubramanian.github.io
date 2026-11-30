@@ -198,12 +198,22 @@ Because Numba freezes shared and local array shapes at compile time, [`make_warp
 
 ---
 
-## Measured Results Across 3 GPU Generations (`2048 × 2048 × 2048`, True FP32)
+## Measured Results vs. Theoretical Speed-of-Light (`2048 × 2048 × 2048`, True FP32)
 
-All timings below are median of 10 CUDA-event iterations after 3 warmups (`CUPY_TF32=0`, verified against `cp.matmul`), alongside exact analytical FP32 intensities for [`my_matmul_kernels.py`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py):
+Before looking at the measured timings, it helps to compute the **theoretical Speed-of-Light (SOL)** floor from [Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/)—the fastest a `2048³` FP32 matmul ($2 \times 2048^3 \approx 17.18\text{ GFLOPs}$) could ever run if every FP32 CUDA core stayed 100% busy with zero overhead:
+
+$$T_{\text{SOL}} = \frac{2 \times 2048^3}{\text{Peak FP32 FLOP/s}} = \frac{17.18\text{ GFLOPs}}{\text{Peak FP32 FLOP/s}}$$
+
+Using each GPU's datasheet FP32 CUDA-core boost peak (`SMs × FP32 cores/SM × 2 FLOPs/FMA × boost clock`):
+- **Tesla T4 (SM 7.5):** $40 \times 64 \times 2 \times 1.59\text{ GHz} \approx \mathbf{8.1\text{ TFLOP/s}} \implies T_{\text{SOL}} \approx \mathbf{2.12\text{ ms}}$ (`2,121 µs`)
+- **A100-SXM4 (SM 8.0):** $108 \times 64 \times 2 \times 1.41\text{ GHz} \approx \mathbf{19.5\text{ TFLOP/s}} \implies T_{\text{SOL}} \approx \mathbf{0.88\text{ ms}}$ (`881 µs`)
+- **H100 SXM5 (SM 9.0):** $132 \times 128 \times 2 \times 1.98\text{ GHz} \approx \mathbf{66.9\text{ TFLOP/s}} \implies T_{\text{SOL}} \approx \mathbf{0.26\text{ ms}}$ (`257 µs`; or `278 µs` at the `1.83 GHz` / `61.8 TF` clock used in Part 2)
+
+Here is how every kernel in [`my_matmul_kernels.py`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py) stacks up against both that physical floor and measured `cuBLAS FP32` (median of 10 CUDA-event iterations after 3 warmups, `CUPY_TF32=0`, verified against `cp.matmul`):
 
 | Rung | Kernel | HBM FLOP/B | On-Chip SMEM FLOP/B | Tesla T4 (SM 7.5) | A100-SXM4 (SM 8.0) | H100 HBM3 (SM 9.0) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **SOL** | **FP32 CUDA-Core Peak (100% SOL)** | — | — | **2.12 ms** · 8,100 GF/s | **0.88 ms** · 19,500 GF/s | **0.26 ms** · 66,900 GF/s |
 | **Ref** | **cuBLAS FP32 (`CUPY_TF32=0`)** | — | — | **6.074 ms** · 2,828 GF/s (100%) | **1.268 ms** · 13,546 GF/s (100%) | **0.371 ms** · 46,332 GF/s (100%) |
 | **01** | [`my_naive_matmul`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py#L21-L36) | `0.06` | — *(33 sec/warp)* | 288.56 ms · 59.5 GF/s (2.1%) | 59.02 ms · 291.1 GF/s (2.1%) | 35.16 ms · 488.7 GF/s (1.1%) |
 | **02** | [`my_mem_coalesced_matmul`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py#L38-L63) | `0.40` | — *(5 sec/warp)* | 73.41 ms · 234.0 GF/s (8.3%) | 22.39 ms · 767.2 GF/s (5.7%) | 13.55 ms · 1,267.5 GF/s (2.7%) |
@@ -213,6 +223,8 @@ All timings below are median of 10 CUDA-event iterations after 3 warmups (`CUPY_
 | **06** | [`make_warp_tiled_matmul`](https://github.com/karthikBalasubramanian/Kernel-Engg/blob/assignment-2/lecture8/my_matmul_kernels.py#L319-L472) | `16.0` | `1.00` thr / `5.33` warp | **9.80 ms** · **1,753 GF/s (62.0%)** | **3.11 ms** · **5,526 GF/s (40.8%)** | **1.71 ms** · **10,062 GF/s (21.7%)** |
 | **Gain** | **Kernel 6 vs. Kernel 1** | **262×** | — | **29.4× faster** | **19.0× faster** | **20.6× faster** |
 {: .table .table-bordered .table-striped .kb-ladder-table }
+
+*Note: Percentages in parentheses are relative to measured `cuBLAS FP32`. Against theoretical FP32 boost peak, even `cuBLAS` lands at **69.5%** on A100 (`1.27` vs. `0.88 ms`) and **69.3%** on H100 (`0.37` vs. `0.26 ms`), and **34.9%** on T4 (`6.07` vs. `2.12 ms`, where T4's 70W power budget throttles sustained clocks well below 1.59 GHz boost). Kernel 6 reaches **21.6% / 28.3% / 15.0%** of theoretical peak across T4 / A100 / H100.*
 
 ---
 
