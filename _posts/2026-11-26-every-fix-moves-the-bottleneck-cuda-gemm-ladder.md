@@ -21,7 +21,7 @@ Starting from the simplest kernel you'd naturally write and stepping up one opti
 2. **An optimization that helps on paper can get slower in practice.** On A100 and H100, my 1D tiled kernel (Kernel 4) actually ran **27%–32% slower** than Kernel 3 in Numba-CUDA—and digging into why taught me a lot about warps and registers.
 3. **Faster GPUs widen the gap to cuBLAS.** Running the exact same Kernel 6 from T4 → A100 → H100 made it **5.7× faster** (`1.75 → 10.06 TFLOP/s`), yet its share of true-FP32 cuBLAS **dropped from 62.0% → 40.8% → 21.7%**, echoing what we saw on paper in Part 2.
 
-To keep the math grounded in the measurements, we'll track **two** FP32 numbers ($4\text{ bytes/float}$, $1\text{ FMA} = 2\text{ FLOPs}$) for every kernel—**$I_{\text{HBM}}$** (FLOPs per HBM byte) and **$I_{\text{SMEM}}$** (FLOPs per on-chip SMEM byte)—right alongside the measured T4, A100, and H100 timings.
+To keep the math grounded in the measurements, we'll track **two** 32-bit floating-point (`FP32`, $4\text{ bytes/float}$, $1\text{ FMA} = 2\text{ FLOPs}$) numbers for every kernel—**$I_{\text{HBM}}$** (FLOPs per HBM byte) and **$I_{\text{SMEM}}$** (FLOPs per on-chip SMEM byte)—right alongside the measured T4, A100, and H100 timings.
 
 <div class="gemm-fig" data-scene="roofline-twist" data-step="5"></div>
 
@@ -235,10 +235,9 @@ If your hand-written FP32 kernel doesn't come close to `cuBLAS`, that's complete
 - **A100 SXM4:** `40.8%` of cuBLAS (`5.53` vs. `13.55 TFLOP/s`)
 - **H100 HBM3:** `21.7%` of cuBLAS (`10.06` vs. `46.33 TFLOP/s`)
 
-Even though our *exact same* Kernel 6 ran **5.7× faster** on H100 than on T4, cuBLAS FP32 scaled **16.4×** across those three generations—matching what we talked about in [Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/). Keeping Hopper's pipelines busy takes lower-level features Numba-CUDA doesn't easily expose:
-1. **CUDA C++ vectorization & unrolling:** explicit `reinterpret_cast<float4*>`, `#pragma unroll`, and `WMITER × WNITER` warp sub-tiling.
-2. **Asynchronous multi-stage pipelining (`cp.async` / Hopper TMA) + XOR-swizzled SMEM:** overlapping tile `t + 1`'s HBM fetch behind tile `t`'s math.
-3. **Tensor Cores:** dedicated matrix-multiply units sitting right beside the CUDA cores that operate on lower-precision 16-bit numbers and reach up to **989 TFLOP/s** on H100.
+Even though our *exact same* Kernel 6 ran **5.7× faster** on H100 than on T4, cuBLAS FP32 scaled **16.4×** across those three generations—matching what we talked about in [Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/). Keeping Hopper's pipelines busy takes lower-level control that Numba-CUDA doesn't easily expose:
+1. **Explicit vectorization & loop unrolling in CUDA C++:** forcing 128-bit vector loads/stores and full loop unrolling instead of hoping the compiler infers them from scalar loops.
+2. **Overlapping memory loads with math:** fetching tile `t + 1` from HBM asynchronously in the background while the SM is still multiplying tile `t`, instead of waiting at a barrier between every tile.
 
 So where do custom kernels actually pay off in real models? **When a GEMM doesn't live alone.**
 
@@ -248,11 +247,13 @@ Look at [Phase 3 of Kernel 6](https://github.com/karthikBalasubramanian/Kernel-E
 
 <div class="gemm-fig" data-scene="fusion"></div>
 
+Keeping data on-chip once you've paid to load it is the habit that carries into everything that comes next—especially when we look at the fastest math units on the die.
+
 ### What's Next: Crossing From CUDA Cores to Tensor Cores
 
-Everything we built in this post ran on standard 32-bit floating-point CUDA cores. On H100, we climbed from **35,156 µs** down to **1,707 µs**—with `cuBLAS` at **371 µs** and the physical CUDA-core Speed-of-Light sitting at **257 µs** (`66.9 TFLOP/s`).
+Everything we built in this post ran on standard 32-bit floating-point CUDA cores. On H100, we climbed from **35.16 ms** down to **1.71 ms**—with `cuBLAS` at **0.371 ms** (`371 µs`) and the physical CUDA-core Speed-of-Light sitting at **0.26 ms** (`257 µs` at `66.9 TFLOP/s`).
 
-Yet sitting on the exact same chip, right next to those CUDA cores, are the **Tensor Cores**. By trading a bit of decimal precision (using lower-precision 16-bit numbers that keep the same numeric range), their theoretical throughput jumps **7× to 16× higher**—up to **989 TFLOP/s** on H100—which drops the theoretical floor for that same `2048³` matmul from **`257 µs` down to `17 µs`**.
+Yet sitting on the exact same chip, right next to those CUDA cores, are the **Tensor Cores**. By trading a bit of decimal precision (using lower-precision 16-bit numbers that preserve the numeric range), their theoretical throughput jumps **7× to 16× higher**—up to **989 TFLOP/s** on H100—dropping the theoretical floor for that same `2048³` matmul from **`257 µs` down to `17 µs`**.
 
 The catch is that our one-number-at-a-time `a * b` loop can't touch a single Tensor Core. Instead of each thread multiplying individual scalars, groups of threads have to cooperate to feed whole mini-matrices into the Tensor Cores at once—and keep them fed at an even higher Roofline ridge. Exploring how Tensor Core math actually works, and how we program it from first principles, is where I'm headed next in **Part 4**.
 
