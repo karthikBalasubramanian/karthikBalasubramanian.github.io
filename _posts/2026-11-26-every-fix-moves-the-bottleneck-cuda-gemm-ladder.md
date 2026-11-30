@@ -238,7 +238,7 @@ If your hand-written FP32 kernel doesn't come close to `cuBLAS`, that's complete
 Even though our *exact same* Kernel 6 ran **5.7× faster** on H100 than on T4, cuBLAS FP32 scaled **16.4×** across those three generations—matching what we talked about in [Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/). Keeping Hopper's pipelines busy takes lower-level features Numba-CUDA doesn't easily expose:
 1. **CUDA C++ vectorization & unrolling:** explicit `reinterpret_cast<float4*>`, `#pragma unroll`, and `WMITER × WNITER` warp sub-tiling.
 2. **Asynchronous multi-stage pipelining (`cp.async` / Hopper TMA) + XOR-swizzled SMEM:** overlapping tile `t + 1`'s HBM fetch behind tile `t`'s math.
-3. **Tensor Cores (`mma` / Hopper `wgmma`):** H100's BF16 Tensor Cores reach **989.4 TFLOP/s**—another **16×** above FP32 CUDA cores.
+3. **Tensor Cores:** dedicated matrix-multiply units sitting right beside the CUDA cores that operate on lower-precision 16-bit numbers and reach up to **989 TFLOP/s** on H100.
 
 So where do custom kernels actually pay off in real models? **When a GEMM doesn't live alone.**
 
@@ -248,7 +248,13 @@ Look at [Phase 3 of Kernel 6](https://github.com/karthikBalasubramanian/Kernel-E
 
 <div class="gemm-fig" data-scene="fusion"></div>
 
-That single habit—**never round-trip an intermediate tensor to HBM when it is already on-chip**—is what sets up the next steps I'm excited to explore in this series: **CUDA C++ / Triton / CuTe** (closing that H100 gap without drowning in index math) and **FlashAttention** (fusing Softmax between two GEMMs so the $N \times N$ attention score matrix never touches HBM at all).
+### What's Next: Crossing From CUDA Cores to Tensor Cores
+
+Everything we built in this post ran on standard 32-bit floating-point CUDA cores. On H100, we climbed from **35,156 µs** down to **1,707 µs**—with `cuBLAS` at **371 µs** and the physical CUDA-core Speed-of-Light sitting at **257 µs** (`66.9 TFLOP/s`).
+
+Yet sitting on the exact same chip, right next to those CUDA cores, are the **Tensor Cores**. By trading a bit of decimal precision (using lower-precision 16-bit numbers that keep the same numeric range), their theoretical throughput jumps **7× to 16× higher**—up to **989 TFLOP/s** on H100—which drops the theoretical floor for that same `2048³` matmul from **`257 µs` down to `17 µs`**.
+
+The catch is that our one-number-at-a-time `a * b` loop can't touch a single Tensor Core. Instead of each thread multiplying individual scalars, groups of threads have to cooperate to feed whole mini-matrices into the Tensor Cores at once—and keep them fed at an even higher Roofline ridge. Exploring how Tensor Core math actually works, and how we program it from first principles, is where I'm headed next in **Part 4**.
 
 ---
 
