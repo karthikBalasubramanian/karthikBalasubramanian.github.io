@@ -19,6 +19,7 @@ tabs:
   blog: Blog
   projects: Projects
   tools: Tools
+  influences: Influences
 
 # the text displayed in the search bar & search results
 search:
