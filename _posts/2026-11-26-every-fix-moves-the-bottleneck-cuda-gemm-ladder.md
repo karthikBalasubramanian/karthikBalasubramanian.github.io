@@ -255,7 +255,7 @@ Everything we built in this post ran on standard 32-bit floating-point CUDA core
 
 Yet sitting on the exact same chip, right next to those CUDA cores, are the **Tensor Cores**. By trading a bit of decimal precision (using lower-precision 16-bit numbers that preserve the numeric range), their theoretical throughput jumps **7× to 16× higher**—up to **989 TFLOP/s** on H100—dropping the theoretical floor for that same `2048³` matmul from **`257 µs` down to `17 µs`**.
 
-The catch is that our one-number-at-a-time `a * b` loop can't touch a single Tensor Core. Instead of each thread multiplying individual scalars, groups of threads have to cooperate to feed whole mini-matrices into the Tensor Cores at once—and keep them fed at an even higher Roofline ridge. Exploring how Tensor Core math actually works, and how we program it from first principles, is where I'm headed next in **Part 4**.
+The catch is that our one-number-at-a-time `a * b` loop can't touch a single Tensor Core. Instead of each thread multiplying individual scalars, groups of threads have to cooperate to feed whole mini-matrices into the Tensor Cores at once—and keep them fed at an even higher Roofline ridge. Exploring how Tensor Core math actually works, and how we program it from first principles, is where I'm headed next in [Part 4: Beyond CUDA Cores](/posts/beyond-cuda-cores-inside-tensor-cores/).
 
 ---
 
