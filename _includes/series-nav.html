@@ -1,0 +1,44 @@
+{%- if page.series -%}
+{%- assign series_meta = site.data.series[page.series] -%}
+{%- assign series_posts = site.posts | where: "series", page.series | sort: "series_part" -%}
+{%- assign total_parts = series_posts | size -%}
+{%- if total_parts > 0 -%}
+<aside class="kb-series-box" aria-label="{{ series_meta.title | default: page.series }}">
+<div class="kb-series-head">
+<div class="kb-series-title">
+<i class="fas fa-layer-group" aria-hidden="true"></i>
+<span>{{ series_meta.title | default: page.series }}</span>
+</div>
+<span class="kb-series-progress">Part {{ page.series_part }} of {{ total_parts }}</span>
+</div>
+{%- if series_meta.description -%}
+<p class="kb-series-desc">{{ series_meta.description }}</p>
+{%- endif -%}
+<ol class="kb-series-list">
+{%- for item in series_posts -%}
+{%- if item.url == page.url -%}
+<li class="kb-series-item is-current">
+<span class="kb-series-part">Part {{ item.series_part }}</span>
+<span class="kb-series-name">{{ item.title }}</span>
+<span class="kb-series-here">You are here</span>
+</li>
+{%- else -%}
+<li class="kb-series-item">
+<a href="{{ item.url | relative_url }}">
+<span class="kb-series-part">Part {{ item.series_part }}</span>
+<span class="kb-series-name">{{ item.title }}</span>
+</a>
+</li>
+{%- endif -%}
+{%- endfor -%}
+{%- if series_meta.upcoming -%}
+<li class="kb-series-item is-upcoming">
+<span class="kb-series-part">Next</span>
+<span class="kb-series-name">{{ series_meta.upcoming }}</span>
+<span class="kb-series-soon">Coming soon</span>
+</li>
+{%- endif -%}
+</ol>
+</aside>
+{%- endif -%}
+{%- endif -%}

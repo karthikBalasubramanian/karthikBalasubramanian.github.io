@@ -5,10 +5,11 @@ date: 2026-12-05
 description: "Picking up where the CUDA GEMM ladder left off: a visual walkthrough of warp-wide Tensor Core math (mma.sync), register fragments, ldmatrix, zero-overhead XOR swizzling, and how WMMA maps to the hardware on an H100."
 categories: [Inference Engineering]
 tags: [llm-inference, gpu-kernels, cuda, tensor-cores, hopper]
+series: kernel-engineering
+series_part: 4
 ---
 
-> **Kernel Engineering Series — Part 4:** Builds on [Part 1: The Great AI Compromise](/ml/2026/08/26/the_great_ai_compromise.html), [Part 2: Why Faster GPUs Leave Lazy Kernels Starving](/posts/why-faster-gpus-leave-lazy-kernels-starving/), and [Part 3: Every Fix Moves the Bottleneck: Climbing the CUDA GEMM Ladder](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/).
-{: .prompt-info }
+{% include series-nav.html %}
 
 In [Part 3](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/), we pushed a hand-written FP32 CUDA kernel from **35.16 ms** down to **1.71 ms** on an H100, with `cuBLAS` at **0.371 ms** and the physical CUDA-core Speed-of-Light sitting at **0.26 ms** (`257 µs` at `66.9 TFLOP/s`).
 

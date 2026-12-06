@@ -5,11 +5,13 @@ date: 2026-11-26
 description: "Notes from implementing a 6-kernel CUDA FP32 matrix-multiplication ladder from scratch and running it across Tesla T4, A100, and H100: exact FLOPs/byte math, a real 1D tiling regression in Numba, and why faster GPUs widen the gap to cuBLAS."
 categories: [Inference Engineering]
 tags: [llm-inference, gpu-kernels, cuda, roofline, ncu]
+series: kernel-engineering
+series_part: 3
 math: true
 ---
 
-> **Kernel Engineering Series — Part 3:** Builds on [Part 1: The Great AI Compromise](/ml/2026/08/26/the_great_ai_compromise.html) and [Part 2: Why Faster GPUs Leave Lazy Kernels Starving](/posts/why-faster-gpus-leave-lazy-kernels-starving/).
->
+{% include series-nav.html %}
+
 > **Prefer exploring interactively instead of reading a long post?** Skip straight to the [Interactive CUDA GEMM Ladder App](/gemm-ladder-cuda/) to step through all 9 stages, tweak the 7 autotuner knobs, and inspect the code side-by-side.
 {: .prompt-info }
 

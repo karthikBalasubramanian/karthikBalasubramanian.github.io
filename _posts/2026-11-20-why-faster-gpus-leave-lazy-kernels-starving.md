@@ -5,14 +5,15 @@ date: 2026-11-20
 description: "Inside the H100 GPU ecosystem: GPCs, SMs, warps, CUDA vs. Tensor Core peak FLOPs, arithmetic intensity, the max() kernel time bound, and why newer GPUs push old kernels into the memory-bound zone."
 categories: [Inference Engineering]
 tags: [llm-inference, gpu-kernels, roofline, mfu, cuda]
+series: kernel-engineering
+series_part: 2
 math: true
 image:
   path: /assets/img/posts/gpu-ecosystem-bottleneck/roofline-generation-shift.gif
   alt: Animated Roofline plot showing the ridge point shifting right from V100 to A100 to H100, stranding a fixed kernel in the memory-bound zone
 ---
 
-> **Kernel Engineering Series — Part 2:** Builds directly on [Part 1: The Great AI Compromise](/ml/2026/08/26/the_great_ai_compromise.html), moving from serving economics and analogies down into the H100 silicon and kernel-level math.
-{: .prompt-info }
+{% include series-nav.html %}
 
 In Part 1, we saw a frustrating paradox: AI accelerators advertise enormous peak compute numbers, yet single-user LLM generation leaves most of that capacity sitting idle while waiting on memory. High-concurrency batching—and asynchronous agent workloads—helps by amortizing model weight reads across many tokens.
 

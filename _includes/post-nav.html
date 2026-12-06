@@ -1,4 +1,54 @@
-<!-- Navigation buttons at the bottom of the post. -->
+<!-- Series navigation (when post belongs to a series) + chronological post navigation. -->
+
+{% if page.series %}
+  {% assign series_meta = site.data.series[page.series] %}
+  {% assign series_posts = site.posts | where: "series", page.series | sort: "series_part" %}
+  {% assign prev_series = nil %}
+  {% assign next_series = nil %}
+  {% assign found_current = false %}
+  {% for item in series_posts %}
+    {% if found_current and next_series == nil %}
+      {% assign next_series = item %}
+    {% endif %}
+    {% if item.url == page.url %}
+      {% assign found_current = true %}
+    {% elsif found_current == false %}
+      {% assign prev_series = item %}
+    {% endif %}
+  {% endfor %}
+
+  <nav class="kb-series-footer" aria-label="{{ series_meta.title | default: page.series }} Navigation">
+    <div class="kb-series-footer-label">
+      <i class="fas fa-layer-group" aria-hidden="true"></i>
+      <span>{{ series_meta.title | default: page.series }}</span>
+    </div>
+    <div class="kb-series-footer-grid">
+      {% if prev_series %}
+        <a class="kb-series-nav-card is-prev" href="{{ prev_series.url | relative_url }}">
+          <span class="kb-series-nav-dir">&larr; Previous · Part {{ prev_series.series_part }}</span>
+          <span class="kb-series-nav-title">{{ prev_series.title }}</span>
+        </a>
+      {% else %}
+        <div class="kb-series-nav-card is-empty">
+          <span class="kb-series-nav-dir">Start of series</span>
+          <span class="kb-series-nav-title">Part 1 — You're at the beginning</span>
+        </div>
+      {% endif %}
+
+      {% if next_series %}
+        <a class="kb-series-nav-card is-next" href="{{ next_series.url | relative_url }}">
+          <span class="kb-series-nav-dir">Next · Part {{ next_series.series_part }} &rarr;</span>
+          <span class="kb-series-nav-title">{{ next_series.title }}</span>
+        </a>
+      {% else %}
+        <div class="kb-series-nav-card is-empty is-next">
+          <span class="kb-series-nav-dir">Up next</span>
+          <span class="kb-series-nav-title">{{ series_meta.upcoming | default: "More coming soon" }}</span>
+        </div>
+      {% endif %}
+    </div>
+  </nav>
+{% endif %}
 
 <nav class="post-navigation d-flex justify-content-between" aria-label="Post Navigation">
   {% assign previous = site.data.locales[include.lang].post.button.previous %}

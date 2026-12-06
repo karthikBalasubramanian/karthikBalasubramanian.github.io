@@ -6,6 +6,8 @@ description: "An exploration of FLOPs, memory bandwidth, MFU across GPT-2 to Cla
 permalink: /ml/2026/08/26/the_great_ai_compromise.html
 categories: [Inference Engineering]
 tags: [llm-inference, gpu, roofline, mfu, agents]
+series: kernel-engineering
+series_part: 1
 pin: true
 math: true
 image:
@@ -13,8 +15,7 @@ image:
   alt: Animated H100 Roofline model showing batching moving LLM decode from memory-bound at Batch 1 to compute-bound past the ridge point
 ---
 
-> **Kernel Engineering Series — Part 1:** Why GPUs sit idle in LLM serving (FLOPs, MFU, Memory Wall, and the Roofline model). *Next:* [Part 2: Why Faster GPUs Leave Lazy Kernels Starving](/posts/why-faster-gpus-leave-lazy-kernels-starving/).
-{: .prompt-info }
+{% include series-nav.html %}
 
 Imagine hiring an Olympic-class speed-reader who can process 1,000 pages every second. You sit down in front of them, hand over a single index card with one sentence, wait for them to read it, and then hand over another card five seconds later.
 
