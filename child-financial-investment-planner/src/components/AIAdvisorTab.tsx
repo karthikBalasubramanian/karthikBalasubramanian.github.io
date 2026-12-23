@@ -20,9 +20,9 @@ export const AIAdvisorTab: React.FC<AIAdvisorTabProps> = ({ inputs }) => {
   const [responseSource, setResponseSource] = useState<'custom_key' | 'server_key' | 'fallback_engine' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Load saved API key on mount
+  // Load saved API key on mount (sessionStorage clears automatically when the tab closes)
   useEffect(() => {
-    const savedKey = localStorage.getItem('user_gemini_api_key');
+    const savedKey = sessionStorage.getItem('user_gemini_api_key');
     if (savedKey) {
       setUserApiKey(savedKey);
       setIsKeySaved(true);
@@ -31,14 +31,14 @@ export const AIAdvisorTab: React.FC<AIAdvisorTabProps> = ({ inputs }) => {
 
   const handleSaveKey = () => {
     if (userApiKey.trim()) {
-      localStorage.setItem('user_gemini_api_key', userApiKey.trim());
+      sessionStorage.setItem('user_gemini_api_key', userApiKey.trim());
       setIsKeySaved(true);
       setShowKeyConfig(false);
     }
   };
 
   const handleClearKey = () => {
-    localStorage.removeItem('user_gemini_api_key');
+    sessionStorage.removeItem('user_gemini_api_key');
     setUserApiKey('');
     setIsKeySaved(false);
   };
@@ -146,7 +146,7 @@ Keep your tone warm, professional, encouraging, and structured. Use formatting l
 User Question: ${textToSubmit}`;
 
     // 1. First priority: User's custom Gemini API key entered directly in UI
-    const activeUserKey = userApiKey.trim() || localStorage.getItem('user_gemini_api_key');
+    const activeUserKey = userApiKey.trim() || sessionStorage.getItem('user_gemini_api_key');
 
     if (activeUserKey) {
       try {
@@ -255,7 +255,7 @@ User Question: ${textToSubmit}`;
                 </a>
               </div>
               <p className="text-[11px] text-indigo-800 dark:text-indigo-300 leading-relaxed">
-                Enter your Google Gemini API key below to interact directly with Gemini from your browser. Your key is stored strictly in your browser's local storage and is never saved to any external server.
+                Enter your Google Gemini API key below to interact directly with Gemini from your browser. Your key is stored only in this browser tab's session storage (cleared when you close the tab) and is never saved to any external server.
               </p>
 
               <div className="flex flex-col sm:flex-row items-center gap-2">

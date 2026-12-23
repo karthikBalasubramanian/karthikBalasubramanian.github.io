@@ -8,3 +8,7 @@ node_modules
 dist
 */dist
 .DS_Store
+.env
+.env.*
+*/.env
+*/.env.*

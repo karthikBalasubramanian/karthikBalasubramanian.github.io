@@ -59,7 +59,7 @@ User Question: ${prompt}`,
       res.json({ text: response.text });
     } catch (err: any) {
       console.error('Error in /api/ai-advisor:', err);
-      res.status(500).json({ error: err.message || 'Failed to generate AI advice' });
+      res.status(500).json({ error: 'Failed to generate AI advice' });
     }
   });
 
@@ -83,7 +83,7 @@ User Question: ${prompt}`,
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, '127.0.0.1', () => {
     console.log(`Child Financial Planner Server running on http://localhost:${PORT}`);
   });
 }

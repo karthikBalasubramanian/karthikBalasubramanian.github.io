@@ -56,32 +56,73 @@ const DEFAULT_HOUSING_INPUTS: UserHousingInputs = {
   },
 };
 
+function sanitizeObject<T extends Record<string, any>>(
+  raw: unknown,
+  defaults: T,
+  ranges: Partial<Record<keyof T, [number, number]>> = {}
+): T {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...defaults };
+  const src = raw as Record<string, unknown>;
+  const out = { ...defaults } as Record<string, any>;
+  for (const key of Object.keys(defaults)) {
+    const defVal = defaults[key];
+    const val = src[key];
+    if (typeof defVal === 'number' && typeof val === 'number' && Number.isFinite(val)) {
+      const bounds = ranges[key as keyof T];
+      out[key] = bounds ? Math.min(bounds[1], Math.max(bounds[0], val)) : val;
+    } else if (typeof defVal === 'string' && typeof val === 'string') {
+      out[key] = val.slice(0, 64);
+    } else if (typeof defVal === 'boolean' && typeof val === 'boolean') {
+      out[key] = val;
+    }
+  }
+  return out as T;
+}
+
+const HOUSING_RANGES: Partial<Record<keyof UserHousingInputs, [number, number]>> = {
+  monthlyTakeHome: [0, 1000000],
+  currentRent: [0, 100000],
+  targetBeds: [0, 20],
+  targetBaths: [0, 20],
+  minSqFt: [0, 50000],
+  minLotSqFt: [0, 1000000],
+  targetHomePrice: [0, 100000000],
+  downPaymentPercent: [0, 100],
+  interestRate: [0, 30],
+  loanTermYears: [1, 50],
+  propertyTaxRate: [0, 15],
+  homeInsuranceAnnual: [0, 200000],
+  hoaMonthly: [0, 50000],
+  maintenancePercentAnnual: [0, 20],
+  rainyDayBufferTarget: [0, 100000],
+  annualSalaryRaisePercent: [-20, 50],
+};
+
+function parseHousingInputs(raw: unknown): UserHousingInputs {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const base = sanitizeObject(src, DEFAULT_HOUSING_INPUTS, HOUSING_RANGES);
+  base.lifestyle = sanitizeObject(src.lifestyle, DEFAULT_HOUSING_INPUTS.lifestyle, {
+    groceries: [0, 100000],
+    utilities: [0, 100000],
+    carPaymentInsurance: [0, 100000],
+    subscriptionsStreaming: [0, 100000],
+    diningOutEntertainment: [0, 100000],
+    healthMedical: [0, 100000],
+    otherMisc: [0, 100000],
+  });
+  return base;
+}
+
 function loadInitialHousingInputs(): UserHousingInputs {
   try {
     const s = new URLSearchParams(window.location.search).get('s');
-    if (s) {
-      const parsed = JSON.parse(atob(s));
-      if (parsed && typeof parsed === 'object') {
-        return {
-          ...DEFAULT_HOUSING_INPUTS,
-          ...parsed,
-          lifestyle: { ...DEFAULT_HOUSING_INPUTS.lifestyle, ...(parsed.lifestyle || {}) },
-        };
-      }
+    if (s && s.length < 8192) {
+      return parseHousingInputs(JSON.parse(atob(s)));
     }
   } catch { /* ignore invalid share param */ }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && typeof parsed === 'object') {
-        return {
-          ...DEFAULT_HOUSING_INPUTS,
-          ...parsed,
-          lifestyle: { ...DEFAULT_HOUSING_INPUTS.lifestyle, ...(parsed.lifestyle || {}) },
-        };
-      }
-    }
+    if (saved) return parseHousingInputs(JSON.parse(saved));
   } catch { /* storage unavailable */ }
   return DEFAULT_HOUSING_INPUTS;
 }
