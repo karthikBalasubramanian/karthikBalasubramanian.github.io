@@ -32,33 +32,64 @@ const DEFAULT_PARENT_INPUTS: ParentInputs = {
   },
 };
 
+function sanitizeObject<T extends Record<string, any>>(
+  raw: unknown,
+  defaults: T,
+  ranges: Partial<Record<keyof T, [number, number]>> = {}
+): T {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...defaults };
+  const src = raw as Record<string, unknown>;
+  const out = { ...defaults } as Record<string, any>;
+  for (const key of Object.keys(defaults)) {
+    const defVal = defaults[key];
+    const val = src[key];
+    if (typeof defVal === 'number' && typeof val === 'number' && Number.isFinite(val)) {
+      const bounds = ranges[key as keyof T];
+      out[key] = bounds ? Math.min(bounds[1], Math.max(bounds[0], val)) : val;
+    } else if (typeof defVal === 'string' && typeof val === 'string') {
+      out[key] = val.slice(0, 64);
+    } else if (typeof defVal === 'boolean' && typeof val === 'boolean') {
+      out[key] = val;
+    }
+  }
+  return out as T;
+}
+
+const INPUT_RANGES: Partial<Record<keyof ParentInputs, [number, number]>> = {
+  childCurrentAge: [0, 17],
+  targetAge1: [1, 30],
+  targetAge2: [18, 90],
+  monthlyContribution: [0, 100000],
+  yearlyLumpSum: [0, 1000000],
+  parentMarginalTaxRate: [0, 0.6],
+  childEarnedIncome: [0, 1000000],
+};
+
+function parseParentInputs(raw: unknown): ParentInputs {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const base = sanitizeObject(src, DEFAULT_PARENT_INPUTS, INPUT_RANGES);
+  base.customAllocations = sanitizeObject(src.customAllocations, DEFAULT_PARENT_INPUTS.customAllocations, {
+    '529_plan': [0, 100],
+    trump_account: [0, 100],
+    custodial_roth_ira: [0, 100],
+    utma_ugma: [0, 100],
+    coverdell_esa: [0, 100],
+    taxable_brokerage: [0, 100],
+  });
+  return base;
+}
+
 function loadInitialParentInputs(): ParentInputs {
   try {
     const params = new URLSearchParams(window.location.search);
     const s = params.get('s');
-    if (s) {
-      const parsed = JSON.parse(atob(s));
-      if (parsed && typeof parsed === 'object') {
-        return {
-          ...DEFAULT_PARENT_INPUTS,
-          ...parsed,
-          customAllocations: { ...DEFAULT_PARENT_INPUTS.customAllocations, ...(parsed.customAllocations || {}) },
-        };
-      }
+    if (s && s.length < 8192) {
+      return parseParentInputs(JSON.parse(atob(s)));
     }
     const base = (() => {
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed && typeof parsed === 'object') {
-            return {
-              ...DEFAULT_PARENT_INPUTS,
-              ...parsed,
-              customAllocations: { ...DEFAULT_PARENT_INPUTS.customAllocations, ...(parsed.customAllocations || {}) },
-            };
-          }
-        }
+        if (saved) return parseParentInputs(JSON.parse(saved));
       } catch { /* storage unavailable */ }
       return DEFAULT_PARENT_INPUTS;
     })();
@@ -69,12 +100,12 @@ function loadInitialParentInputs(): ParentInputs {
     const updates: Partial<ParentInputs> = {};
     if (surplusParam) {
       const parsedSurplus = parseFloat(surplusParam);
-      if (!isNaN(parsedSurplus) && parsedSurplus > 0) {
+      if (Number.isFinite(parsedSurplus) && parsedSurplus > 0) {
         // Suggest allocating up to 25% of monthly housing surplus (rounded to $50, min $100)
         updates.monthlyContribution = Math.max(100, Math.min(2500, Math.round((parsedSurplus * 0.25) / 50) * 50));
       }
     }
-    if (stateParam) {
+    if (stateParam && /^[A-Za-z]{2}$/.test(stateParam)) {
       updates.state = stateParam.toUpperCase();
     }
     return { ...base, ...updates };

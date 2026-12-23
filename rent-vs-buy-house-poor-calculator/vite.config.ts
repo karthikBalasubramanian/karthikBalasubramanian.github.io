@@ -8,6 +8,6 @@ export default defineConfig({
   base: '/rent-vs-buy-house-poor-calculator/',
   server: {
     port: 3002,
-    host: '0.0.0.0',
+    host: '127.0.0.1',
   },
 });

@@ -62,20 +62,60 @@ const DEFAULT_INPUTS: UserFinancialInputs = {
   taxYear: 2027,
 };
 
+function sanitizePaycheckInputs(raw: unknown): UserFinancialInputs {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_INPUTS };
+  const src = raw as Record<string, unknown>;
+  const out = { ...DEFAULT_INPUTS } as Record<string, any>;
+  const bounds: Partial<Record<keyof UserFinancialInputs, [number, number]>> = {
+    grossSalary: [0, 10000000],
+    dependents: [0, 20],
+    age: [14, 100],
+    traditional401k: [0, 1000000],
+    hsa: [0, 100000],
+    fsa: [0, 100000],
+    roth401k: [0, 1000000],
+    ira: [0, 100000],
+    rothIra: [0, 100000],
+    plan529: [0, 1000000],
+    custodialAccount: [0, 1000000],
+    trumpAccount: [0, 100000],
+    custodialIra: [0, 100000],
+    esppPercent: [0, 100],
+    esppDiscountPercent: [0, 50],
+    companyMatchPercent: [0, 200],
+    companyMatchUpToPercent: [0, 100],
+    employerMatchPercent: [0, 200],
+    employerMatchCapPercent: [0, 100],
+    annualBonusPercent: [0, 500],
+    annualBonusAmount: [0, 10000000],
+    bonusPayPeriodNumber: [1, 52],
+    taxYear: [2020, 2035],
+  };
+  for (const key of Object.keys(DEFAULT_INPUTS)) {
+    const defVal = (DEFAULT_INPUTS as Record<string, any>)[key];
+    const val = src[key];
+    if (typeof defVal === 'number' && typeof val === 'number' && Number.isFinite(val)) {
+      const range = bounds[key as keyof UserFinancialInputs];
+      out[key] = range ? Math.min(range[1], Math.max(range[0], val)) : val;
+    } else if (typeof defVal === 'string' && typeof val === 'string') {
+      out[key] = val.slice(0, 64);
+    } else if (typeof defVal === 'boolean' && typeof val === 'boolean') {
+      out[key] = val;
+    }
+  }
+  return out as UserFinancialInputs;
+}
+
 function loadInitialPaycheckInputs(): UserFinancialInputs {
   try {
     const s = new URLSearchParams(window.location.search).get('s');
-    if (s) {
-      const parsed = JSON.parse(atob(s));
-      if (parsed && typeof parsed === 'object') return { ...DEFAULT_INPUTS, ...parsed };
+    if (s && s.length < 8192) {
+      return sanitizePaycheckInputs(JSON.parse(atob(s)));
     }
   } catch { /* ignore invalid share param */ }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && typeof parsed === 'object') return { ...DEFAULT_INPUTS, ...parsed };
-    }
+    if (saved) return sanitizePaycheckInputs(JSON.parse(saved));
   } catch { /* storage unavailable */ }
   return DEFAULT_INPUTS;
 }

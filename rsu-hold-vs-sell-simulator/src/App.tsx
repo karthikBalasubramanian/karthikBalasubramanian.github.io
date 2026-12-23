@@ -31,20 +31,45 @@ const DEFAULT_RSU_CONFIG: RSUGrantConfig = {
   annualRefresherShares: 100,
 };
 
+function sanitizeRsuConfig(raw: unknown): RSUGrantConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...DEFAULT_RSU_CONFIG };
+  const src = raw as Record<string, unknown>;
+  const out = { ...DEFAULT_RSU_CONFIG } as Record<string, any>;
+  const bounds: Partial<Record<keyof RSUGrantConfig, [number, number]>> = {
+    totalShares: [1, 10000000],
+    startYear: [2015, 2030],
+    startQuarter: [1, 4],
+    vestingYears: [1, 10],
+    taxWithholdingPct: [0, 60],
+    capitalGainsTaxPct: [0, 60],
+    cashApyPct: [0, 25],
+    annualRefresherShares: [0, 10000000],
+  };
+  for (const key of Object.keys(DEFAULT_RSU_CONFIG)) {
+    const defVal = (DEFAULT_RSU_CONFIG as Record<string, any>)[key];
+    const val = src[key];
+    if (typeof defVal === 'number' && typeof val === 'number' && Number.isFinite(val)) {
+      const range = bounds[key as keyof RSUGrantConfig];
+      out[key] = range ? Math.min(range[1], Math.max(range[0], val)) : val;
+    } else if (typeof defVal === 'string' && typeof val === 'string') {
+      out[key] = val.slice(0, 64);
+    } else if (typeof defVal === 'boolean' && typeof val === 'boolean') {
+      out[key] = val;
+    }
+  }
+  return out as RSUGrantConfig;
+}
+
 function loadInitialRsuConfig(): RSUGrantConfig {
   try {
     const s = new URLSearchParams(window.location.search).get('s');
-    if (s) {
-      const parsed = JSON.parse(atob(s));
-      if (parsed && typeof parsed === 'object') return { ...DEFAULT_RSU_CONFIG, ...parsed };
+    if (s && s.length < 8192) {
+      return sanitizeRsuConfig(JSON.parse(atob(s)));
     }
   } catch { /* ignore invalid share param */ }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && typeof parsed === 'object') return { ...DEFAULT_RSU_CONFIG, ...parsed };
-    }
+    if (saved) return sanitizeRsuConfig(JSON.parse(saved));
   } catch { /* storage unavailable */ }
   return DEFAULT_RSU_CONFIG;
 }

@@ -8,6 +8,6 @@ export default defineConfig({
   base: '/rsu-hold-vs-sell-simulator/',
   server: {
     port: 3003,
-    host: '0.0.0.0',
+    host: '127.0.0.1',
   },
 });

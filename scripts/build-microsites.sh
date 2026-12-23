@@ -22,7 +22,11 @@ while IFS= read -r pkg; do
   (
     cd "$dir"
     if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
-    npm run build
+    if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts['build:gh-pages'] ? 0 : 1)"; then
+      npm run build:gh-pages
+    else
+      npm run build
+    fi
   )
   if [ ! -d "$dir/dist" ]; then
     echo "ERROR: no dist/ directory for $dir after build" >&2
