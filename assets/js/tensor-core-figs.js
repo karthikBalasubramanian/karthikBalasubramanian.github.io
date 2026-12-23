@@ -652,36 +652,41 @@
   function mountLdmatrix(root) {
     const { wrap, foot, buttons } = createShell(
       root,
-      'ldmatrix: 8 Row Pointers → 2 Numbers Dealt to Each of the 32 Threads',
+      'ldmatrix: Row Pointers In → Fragments Dealt to All 32 Threads',
       [
-        { id: 'plain', label: 'Plain (Matrix A)', active: true },
-        { id: 'trans', label: '.trans (Matrix B)' },
+        { id: 'plain', label: '1 Tile: 8×8 (.x1)', active: true },
+        { id: 'x2', label: 'Matrix A: 16×8 (.x2)' },
+        { id: 'trans', label: 'Matrix B: 8×8 (.x1.trans)' },
         { id: 'play', label: 'Pause', active: true }
       ],
-      '<strong>One cooperative load:</strong> Threads <code>0..7</code> supply 8 row addresses; hardware reads all 128 bytes and deals 2 numbers to each of the 32 threads in the exact <code>mma.sync</code> fragment pattern.'
+      '<strong><code>ldmatrix.x1</code> (1 tile):</strong> Threads <code>T0–T7</code> supply 8 row addresses (<code>T8–T31</code>’s addresses are ignored). Hardware reads all 64 numbers and deals <strong>2 numbers</strong> to every one of the 32 threads.'
     );
     const { ctx, state } = setupCanvas(wrap);
 
-    let transposed = false;
+    let mode = 'plain'; // 'plain' | 'x2' | 'trans'
     let playing = true;
     let t = 0;
-    let pinnedThread = -1;
 
-    buttons.plain.addEventListener('click', () => {
-      transposed = false;
-      buttons.plain.classList.add('active');
-      buttons.trans.classList.remove('active');
-      foot.innerHTML =
-        '<strong>Plain <code>ldmatrix</code> (Matrix A):</strong> Thread <code>t</code> gets two adjacent elements from row <code>⌊t/4⌋</code>—cutting 24 per-thread scalar loads per slice down to 4 warp instructions.';
-    });
+    function setMode(next) {
+      mode = next;
+      buttons.plain.classList.toggle('active', next === 'plain');
+      buttons.x2.classList.toggle('active', next === 'x2');
+      buttons.trans.classList.toggle('active', next === 'trans');
+      if (next === 'plain') {
+        foot.innerHTML =
+          '<strong><code>ldmatrix.x1</code> (1 tile):</strong> Threads <code>T0–T7</code> supply 8 row addresses (<code>T8–T31</code>’s addresses are ignored). Hardware reads all 64 numbers and deals <strong>2 numbers</strong> to every one of the 32 threads.';
+      } else if (next === 'x2') {
+        foot.innerHTML =
+          '<strong><code>ldmatrix.x2</code> (Matrix A, 16×8):</strong> Threads <code>T0–T7</code> point to Tile 0 (top 8×8) and <code>T8–T15</code> point to Tile 1 (bottom 8×8). All 32 threads receive <strong>2 + 2 = 4 numbers</strong> (2 packed FP16 registers) — exact <code>m16n8k8</code> A fragment.';
+      } else {
+        foot.innerHTML =
+          '<strong><code>ldmatrix.x1.trans</code> (Matrix B, 8×8):</strong> Turns the 8×8 tile on its side on the way into registers so all 32 threads receive <strong>2 vertical elements</strong> down a column of B — exact <code>m16n8k8</code> B fragment.';
+      }
+    }
 
-    buttons.trans.addEventListener('click', () => {
-      transposed = true;
-      buttons.trans.classList.add('active');
-      buttons.plain.classList.remove('active');
-      foot.innerHTML =
-        '<strong><code>ldmatrix.trans</code> (Matrix B):</strong> Turns the 8×8 tile on its side on the way into registers so each thread receives two elements down a <strong>column</strong> of B, matching <code>mma.sync</code>.';
-    });
+    buttons.plain.addEventListener('click', () => setMode('plain'));
+    buttons.x2.addEventListener('click', () => setMode('x2'));
+    buttons.trans.addEventListener('click', () => setMode('trans'));
 
     buttons.play.addEventListener('click', () => {
       playing = !playing;
@@ -697,86 +702,119 @@
       ctx.fillStyle = p.bg;
       ctx.fillRect(0, 0, w, h);
 
-      const activeThread = pinnedThread >= 0 ? pinnedThread : Math.floor(t * 2.2) % 32;
+      const activeThread = Math.floor(t * 2.2) % 32;
       const rowGroup = Math.floor(activeThread / 4); // 0..7
       const pairIdx = activeThread % 4; // 0..3 -> cols 2*pair, 2*pair+1
+      const isX2 = mode === 'x2';
+      const transposed = mode === 'trans';
 
       const pad = 18;
       const leftW = Math.min(250, w * 0.42);
-      const cell = Math.floor(Math.min(26, (leftW - 44) / 8, (h - 96) / 8));
-      const gridSize = cell * 8;
-      const gx = pad + 34;
-      const gy = Math.round((h - gridSize) / 2) + 10;
+      const cell = isX2
+        ? Math.floor(Math.min(20, (leftW - 48) / 8, (h - 104) / 16))
+        : Math.floor(Math.min(26, (leftW - 44) / 8, (h - 96) / 8));
+      const tileGap = isX2 ? 8 : 0;
+      const gridW = cell * 8;
+      const gridH = isX2 ? cell * 16 + tileGap : cell * 8;
+      const gx = pad + (isX2 ? 40 : 34);
+      const gy = Math.round((h - gridH) / 2) + 8;
 
       // Left title
       ctx.fillStyle = p.cyan;
       ctx.font = '700 12px system-ui, sans-serif';
-      ctx.fillText('Shared Memory: 8×8 Tile (128 B)', pad, gy - 16);
+      ctx.fillText(
+        isX2 ? 'Shared Memory: 16×8 Matrix A (2×8×8)' : 'Shared Memory: 8×8 Tile (128 B)',
+        pad,
+        gy - 16
+      );
 
-      // Draw 8x8 tile
-      for (let r = 0; r < 8; r++) {
-        // Thread pointer label on left
-        ctx.fillStyle = (!transposed && r === rowGroup) ? p.amber : p.muted;
-        ctx.font = '700 10px ui-monospace, monospace';
-        ctx.fillText('T' + r + '→', pad, gy + r * cell + cell / 2 + 3);
+      // Draw 1 or 2 stacked 8x8 tiles
+      const numTiles = isX2 ? 2 : 1;
+      for (let tile = 0; tile < numTiles; tile++) {
+        const ty = gy + tile * (cell * 8 + tileGap);
+        for (let r = 0; r < 8; r++) {
+          const absR = tile * 8 + r;
+          // Thread pointer label on left
+          const isPtrMatch = !transposed && r === rowGroup;
+          ctx.fillStyle = isPtrMatch ? p.amber : p.muted;
+          ctx.font = isX2 ? '700 8.5px ui-monospace, monospace' : '700 10px ui-monospace, monospace';
+          ctx.fillText('T' + absR + '→', pad, ty + r * cell + cell / 2 + 3);
 
-        for (let c = 0; c < 8; c++) {
-          const isMatch = transposed
-            ? c === rowGroup && (r === pairIdx * 2 || r === pairIdx * 2 + 1)
-            : r === rowGroup && (c === pairIdx * 2 || c === pairIdx * 2 + 1);
+          for (let c = 0; c < 8; c++) {
+            const isMatch = transposed
+              ? c === rowGroup && (r === pairIdx * 2 || r === pairIdx * 2 + 1)
+              : r === rowGroup && (c === pairIdx * 2 || c === pairIdx * 2 + 1);
 
-          ctx.fillStyle = isMatch ? p.amber : p.panel;
-          ctx.fillRect(gx + c * cell, gy + r * cell, cell - 2, cell - 2);
-          ctx.strokeStyle = isMatch ? p.amber : p.panelBorder;
-          ctx.lineWidth = isMatch ? 1.5 : 1;
-          ctx.strokeRect(gx + c * cell, gy + r * cell, cell - 2, cell - 2);
+            ctx.fillStyle = isMatch ? p.amber : p.panel;
+            ctx.fillRect(gx + c * cell, ty + r * cell, cell - 2, cell - 2);
+            ctx.strokeStyle = isMatch ? p.amber : p.panelBorder;
+            ctx.lineWidth = isMatch ? 1.5 : 1;
+            ctx.strokeRect(gx + c * cell, ty + r * cell, cell - 2, cell - 2);
 
-          if (isMatch) {
-            ctx.fillStyle = '#ffffff';
-            ctx.font = '700 9px ui-monospace, monospace';
-            ctx.textAlign = 'center';
-            ctx.fillText(r + ',' + c, gx + c * cell + (cell - 2) / 2, gy + r * cell + cell / 2 + 2);
-            ctx.textAlign = 'left';
+            if (isMatch && cell >= 16) {
+              ctx.fillStyle = '#ffffff';
+              ctx.font = cell >= 22 ? '700 9px ui-monospace, monospace' : '700 7.5px ui-monospace, monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(absR + ',' + c, gx + c * cell + (cell - 2) / 2, ty + r * cell + cell / 2 + 2);
+              ctx.textAlign = 'left';
+            }
           }
         }
       }
 
+      // Subtle dashed divider between Tile 0 and Tile 1 in x2 mode
+      if (isX2) {
+        const divY = gy + cell * 8 + tileGap / 2 - 1;
+        ctx.save();
+        ctx.strokeStyle = p.cyan;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(pad, divY);
+        ctx.lineTo(gx + gridW + 2, divY);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Right side: 32 threads in Register Wall (8 rows x 4 cols)
-      const rx = gx + gridSize + Math.max(36, (w - gx - gridSize - pad - 220) * 0.45);
+      const rx = gx + gridW + Math.max(36, (w - gx - gridW - pad - 220) * 0.45);
       const rw = Math.max(180, w - rx - pad);
       const tCols = 4;
-      const tRows = 8;
+      const th = isX2 ? Math.floor((gridH) / 8) : cell;
       const tw = Math.floor(rw / tCols);
-      const th = cell;
 
       ctx.fillStyle = p.emerald;
       ctx.font = '700 12px system-ui, sans-serif';
       ctx.fillText('Warp Register Wall (32 Threads)', rx, gy - 16);
 
-      // Draw animated connector first so it runs behind non-target register cells
+      // Animated connector(s) behind register cells
       const activeTr = Math.floor(activeThread / tCols);
       const activeTc = activeThread % tCols;
       const targetX = rx + activeTc * tw;
       const targetY = gy + activeTr * th + th / 2;
-      const srcY = transposed
-        ? gy + (pairIdx * 2 + 1) * cell
-        : gy + (rowGroup + 0.5) * cell;
 
-      ctx.beginPath();
-      ctx.moveTo(gx + gridSize + 4, srcY);
-      ctx.bezierCurveTo(
-        gx + gridSize + (rx - gx - gridSize) * 0.5,
-        srcY,
-        gx + gridSize + (rx - gx - gridSize) * 0.5,
-        targetY,
-        targetX - 2,
-        targetY
-      );
-      ctx.strokeStyle = p.amber;
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([5, 4]);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      for (let tile = 0; tile < numTiles; tile++) {
+        const ty = gy + tile * (cell * 8 + tileGap);
+        const srcY = transposed
+          ? ty + (pairIdx * 2 + 1) * cell
+          : ty + (rowGroup + 0.5) * cell;
+
+        ctx.beginPath();
+        ctx.moveTo(gx + gridW + 4, srcY);
+        ctx.bezierCurveTo(
+          gx + gridW + (rx - gx - gridW) * 0.5,
+          srcY,
+          gx + gridW + (rx - gx - gridW) * 0.5,
+          targetY,
+          targetX - 2,
+          targetY
+        );
+        ctx.strokeStyle = p.amber;
+        ctx.lineWidth = 2.1;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
 
       for (let tid = 0; tid < 32; tid++) {
         const tr = Math.floor(tid / tCols);
@@ -800,15 +838,23 @@
       ctx.textAlign = 'left';
 
       // Status pill at bottom
-      const el1 = transposed ? '(' + (pairIdx * 2) + ',' + rowGroup + ')' : '(' + rowGroup + ',' + (pairIdx * 2) + ')';
-      const el2 = transposed ? '(' + (pairIdx * 2 + 1) + ',' + rowGroup + ')' : '(' + rowGroup + ',' + (pairIdx * 2 + 1) + ')';
       ctx.fillStyle = p.text;
       ctx.font = '700 11px ui-monospace, monospace';
-      ctx.fillText(
-        'Thread ' + activeThread + ' receives 2 FP16 numbers: ' + el1 + ' and ' + el2 + ' (packed in 1 register)',
-        pad,
-        h - 14
-      );
+      if (isX2) {
+        ctx.fillText(
+          'T' + activeThread + ' gets 4 FP16 numbers: (' + rowGroup + ',' + (pairIdx * 2) + '), (' + rowGroup + ',' + (pairIdx * 2 + 1) + ') + (' + (rowGroup + 8) + ',' + (pairIdx * 2) + '), (' + (rowGroup + 8) + ',' + (pairIdx * 2 + 1) + ')',
+          pad,
+          h - 14
+        );
+      } else {
+        const el1 = transposed ? '(' + (pairIdx * 2) + ',' + rowGroup + ')' : '(' + rowGroup + ',' + (pairIdx * 2) + ')';
+        const el2 = transposed ? '(' + (pairIdx * 2 + 1) + ',' + rowGroup + ')' : '(' + rowGroup + ',' + (pairIdx * 2 + 1) + ')';
+        ctx.fillText(
+          'Thread ' + activeThread + ' receives 2 FP16 numbers: ' + el1 + ' and ' + el2 + ' (packed in 1 register)',
+          pad,
+          h - 14
+        );
+      }
     }
 
     return draw;
