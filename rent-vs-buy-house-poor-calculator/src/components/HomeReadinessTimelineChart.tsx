@@ -1,5 +1,6 @@
 import React from 'react';
 import type { UserHousingInputs, HousePoorAnalysis } from '../types';
+import { fmtCurrency as fmt } from '../utils/formatters';
 import { ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid, Legend, ReferenceLine } from 'recharts';
 import { Target, Sparkles, CheckCircle2 } from 'lucide-react';
 
@@ -9,14 +10,24 @@ interface HomeReadinessTimelineChartProps {
 }
 
 export const HomeReadinessTimelineChart: React.FC<HomeReadinessTimelineChartProps> = ({ inputs, analysis }) => {
+  const mode = inputs.assetType || 'primary_home';
   const data = analysis.readinessTimeline;
   const rainyDayTarget = analysis.rainyDayBufferTarget;
   const raisePct = inputs.annualSalaryRaisePercent ?? 3.0;
 
-  const fmt = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
-
   const readyPoint = data.find((p) => p.isReadyToBuy) || data[data.length - 1];
+  const chartTitle =
+    mode === 'rentvest'
+      ? 'Rentvesting Readiness & Cashflow Roadmap'
+      : mode === 'big_purchase'
+      ? `"${inputs.bigPurchaseName || 'Big Purchase'}" Readiness & Cashflow Roadmap`
+      : 'Homeownership Readiness & Cashflow Roadmap';
+  const costSeriesName =
+    mode === 'rentvest'
+      ? 'Local Rent + Net Property Carry'
+      : mode === 'big_purchase'
+      ? 'Baseline Housing + Purchase Cost'
+      : 'Monthly PITI Housing Cost';
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl text-slate-100 space-y-4">
@@ -28,7 +39,7 @@ export const HomeReadinessTimelineChart: React.FC<HomeReadinessTimelineChartProp
           </div>
           <div>
             <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <span>Homeownership Readiness & Cashflow Roadmap</span>
+              <span>{chartTitle}</span>
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800">
                 {raisePct}% Annual Salary Raise
               </span>
@@ -91,7 +102,7 @@ export const HomeReadinessTimelineChart: React.FC<HomeReadinessTimelineChartProp
             <Line
               type="monotone"
               dataKey="monthlyPiti"
-              name="Monthly PITI Housing Cost"
+              name={costSeriesName}
               stroke="#f43f5e"
               strokeWidth={2.5}
               dot={{ r: 3, fill: '#f43f5e' }}

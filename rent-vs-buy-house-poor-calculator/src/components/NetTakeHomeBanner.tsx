@@ -1,5 +1,6 @@
 import React from 'react';
 import type { UserHousingInputs } from '../types';
+import { fmtCurrency as fmt } from '../utils/formatters';
 import { Wallet } from 'lucide-react';
 
 interface NetTakeHomeBannerProps {
@@ -13,8 +14,6 @@ export const NetTakeHomeBanner: React.FC<NetTakeHomeBannerProps> = ({
   onChange,
   fromPaycheckApp,
 }) => {
-  const fmt = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
   return (
     <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/80 border border-slate-800 rounded-2xl p-5 shadow-xl text-slate-100">

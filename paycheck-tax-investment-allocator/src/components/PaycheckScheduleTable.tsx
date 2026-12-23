@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { UserFinancialInputs, TaxBreakdownResult } from '../types';
+import { BIWEEKLY_PERIOD_MONTHS } from '../utils/taxCalculator';
 import { Calendar, TrendingUp, CheckCircle2, AlertCircle, Zap, Shield, Sparkles, ArrowRight, DollarSign } from 'lucide-react';
 
 interface PaycheckScheduleTableProps {
@@ -19,12 +20,14 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
 
   const bonusPeriodNum = schedule.bonusPeriodNumber;
   const max401kPeriod = schedule.maxOutPayPeriod401k;
+  const raiseStartPeriod = schedule.raiseStartPeriod;
+  const raisePct = Math.max(0, inputs.expectedYearlyPayIncreasePercent ?? 0);
 
   const fmt = (val: number) =>
     new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
   const displayedPeriods = filterMode === 'milestones'
-    ? periods.filter(p => p.isBonusPeriod || p.is401kCapHit || p.isHsaCapHit || p.isEsppCapHit || p.isSocialSecurityCapHit || p.periodNumber === 1 || p.periodNumber === 26)
+    ? periods.filter(p => p.isBonusPeriod || p.isRaiseStartPeriod || p.is401kCapHit || p.isHsaCapHit || p.isEsppCapHit || p.isSocialSecurityCapHit || p.periodNumber === 1 || p.periodNumber === 26)
     : periods;
 
   const netPayRaise = schedule.latePhaseNetBiweekly - schedule.earlyPhaseNetBiweekly;
@@ -66,7 +69,7 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
               >
                 {Array.from({ length: 26 }, (_, i) => i + 1).map((num) => (
                   <option key={num} value={num}>
-                    Paycheck #{num} ({['Jan', 'Jan', 'Feb', 'Feb', 'Mar', 'Mar', 'Apr', 'Apr', 'May', 'May', 'Jun', 'Jun', 'Jul', 'Jul', 'Aug', 'Aug', 'Sep', 'Sep', 'Oct', 'Oct', 'Nov', 'Nov', 'Dec', 'Dec', 'Dec', 'Dec'][num - 1]})
+                    Paycheck #{num} ({BIWEEKLY_PERIOD_MONTHS[num - 1]})
                   </option>
                 ))}
               </select>
@@ -76,19 +79,21 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
       </div>
 
       {/* Phase Shift Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className={`grid grid-cols-1 ${raiseStartPeriod ? 'md:grid-cols-2 lg:grid-cols-4' : 'md:grid-cols-3'} gap-4`}>
         
         {/* Phase 1: Early Paychecks */}
         <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between text-xs text-slate-400 font-semibold">
             <span>Phase 1: Early-Year Paychecks</span>
-            <span className="text-[10px] font-mono bg-slate-800 px-2 py-0.5 rounded text-slate-300">Paychecks #1 – #{max401kPeriod ? max401kPeriod - 1 : 18}</span>
+            <span className="text-[10px] font-mono bg-slate-800 px-2 py-0.5 rounded text-slate-300">
+              Paychecks #1 – #{raiseStartPeriod ? raiseStartPeriod - 1 : (max401kPeriod ? max401kPeriod - 1 : 18)}
+            </span>
           </div>
           <div className="text-xl font-bold font-mono text-white">
             {fmt(schedule.earlyPhaseNetBiweekly)} <span className="text-xs font-normal text-slate-400">/ biweekly</span>
           </div>
           <p className="text-[11px] text-slate-400">
-            Standard pre-tax 401(k), HSA, & ESPP deductions are active from regular salary.
+            Initial base ({fmt(schedule.preRaiseGrossBiweekly)}/bw gross) with standard pre-tax 401(k), HSA, &amp; ESPP deductions.
           </p>
         </div>
 
@@ -103,7 +108,25 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
               +{fmt(taxResult.bonusNetTakeHome)} <span className="text-xs font-normal text-amber-200/80">check in hand</span>
             </div>
             <p className="text-[11px] text-slate-300">
-              Gross bonus (+{fmt(taxResult.grossAnnualBonus)}) minus 401(k), HSA, ESPP & supplemental taxes.
+              Gross bonus (+{fmt(taxResult.grossAnnualBonus)}) minus 401(k), HSA, ESPP &amp; supplemental taxes.
+            </p>
+          </div>
+        )}
+
+        {/* Post-Raise Paychecks */}
+        {raiseStartPeriod && (
+          <div className="bg-gradient-to-br from-cyan-950/70 via-slate-950 to-slate-950 border border-cyan-600/60 rounded-xl p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs text-cyan-300 font-semibold">
+              <span className="flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5" /> Post-Bonus Raise (+{raisePct}%)</span>
+              <span className="text-[10px] font-mono bg-cyan-950 px-2 py-0.5 rounded text-cyan-200 border border-cyan-700/60">
+                Paychecks #{raiseStartPeriod} – #26
+              </span>
+            </div>
+            <div className="text-xl font-bold font-mono text-cyan-300">
+              {fmt(schedule.postRaisePhaseNetBiweekly ?? schedule.latePhaseNetBiweekly)} <span className="text-xs font-normal text-cyan-200/80">/ biweekly</span>
+            </div>
+            <p className="text-[11px] text-slate-300">
+              New base {fmt(schedule.postRaiseGrossBiweekly)}/bw gross (+{fmt(schedule.annualRaiseGain)}/yr extra gross across remaining paychecks).
             </p>
           </div>
         )}
@@ -111,14 +134,14 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
         {/* Phase 2: Late-Year Paychecks (Post Max-Out) */}
         <div className="bg-gradient-to-br from-emerald-950/80 via-slate-950 to-slate-950 border border-emerald-500/60 rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between text-xs text-emerald-300 font-semibold">
-            <span className="flex items-center gap-1"><Zap className="w-3.5 h-3.5" /> Phase 2: Post Max-Out Paychecks</span>
+            <span className="flex items-center gap-1"><Zap className="w-3.5 h-3.5" /> Post Max-Out Paychecks</span>
             <span className="text-[10px] font-mono bg-emerald-950 px-2 py-0.5 rounded text-emerald-200 border border-emerald-700/60">Paychecks #{max401kPeriod || 19} – #26</span>
           </div>
           <div className="text-xl font-bold font-mono text-emerald-400 flex items-baseline gap-2">
             <span>{fmt(schedule.latePhaseNetBiweekly)}</span>
             {netPayRaise > 0 && (
               <span className="text-xs font-bold text-emerald-300 font-sans">
-                (+{fmt(netPayRaise)}/bw raise!)
+                (+{fmt(netPayRaise)}/bw vs #1)
               </span>
             )}
           </div>
@@ -154,8 +177,9 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-[10px] text-slate-400">
+        <div className="flex items-center gap-2 text-[10px] text-slate-400 flex-wrap">
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-500"></span> Bonus Paycheck
+          <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-500 ml-2"></span> Pay Increase
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-purple-500 ml-2"></span> 401(k) Maxed
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-teal-500 ml-2"></span> HSA Maxed
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-indigo-500 ml-2"></span> ESPP Maxed
@@ -189,6 +213,8 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
                   className={`transition-colors hover:bg-slate-800/50 ${
                     p.isBonusPeriod
                       ? 'bg-amber-950/40 font-bold border-l-4 border-l-amber-500'
+                      : p.isRaiseStartPeriod
+                      ? 'bg-cyan-950/40 font-semibold border-l-4 border-l-cyan-500'
                       : p.periodNumber === max401kPeriod
                       ? 'bg-purple-950/40 border-l-4 border-l-purple-500'
                       : isMaxedOutLater
@@ -201,6 +227,11 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
                     {p.isBonusPeriod && (
                       <span className="text-[9px] bg-amber-500 text-slate-950 font-bold px-1.5 py-0.5 rounded">
                         BONUS
+                      </span>
+                    )}
+                    {p.isRaiseStartPeriod && (
+                      <span className="text-[9px] bg-cyan-500 text-slate-950 font-bold px-1.5 py-0.5 rounded">
+                        +{raisePct}% RAISE
                       </span>
                     )}
                     {p.periodNumber === max401kPeriod && (

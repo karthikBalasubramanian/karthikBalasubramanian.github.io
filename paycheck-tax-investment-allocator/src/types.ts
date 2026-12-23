@@ -53,7 +53,7 @@ export interface UserFinancialInputs {
   employerMatchPercent?: number;
   employerMatchCapPercent?: number;
 
-  // Annual Bonus
+  // Annual Bonus & Post-Bonus Pay Increase
   annualBonusPercent: number; // e.g. 15 for 15%
   annualBonusIsPercent: boolean; // default true
   annualBonusAmount: number; // custom fixed amount if not percentage
@@ -61,6 +61,7 @@ export interface UserFinancialInputs {
   includeBonusInHsa?: boolean; // default false
   includeBonusInEspp?: boolean; // default false
   bonusPayPeriodNumber?: number; // 1 to 26 (default 4 for mid-February)
+  expectedYearlyPayIncreasePercent?: number; // e.g. 3 for 3% raise taking effect after bonus paycheck
 
   // Sankey controls
   dissectTaxesInSankey: boolean;
@@ -71,6 +72,8 @@ export interface PayPeriodDetail {
   periodNumber: number; // 1 to 26
   label: string; // e.g. "Paycheck #4 (Feb)"
   isBonusPeriod: boolean;
+  isPostRaisePeriod: boolean;
+  isRaiseStartPeriod: boolean;
 
   grossSalary: number;
   grossBonus: number;
@@ -115,13 +118,20 @@ export interface PayPeriodDetail {
 export interface PaycheckScheduleResult {
   periods: PayPeriodDetail[];
   bonusPeriodNumber: number;
+  raiseStartPeriod: number | null;
+  preRaiseGrossBiweekly: number;
+  postRaiseGrossBiweekly: number;
+  annualRaiseGain: number;
+  totalNetTakeHomeAnnual: number;
+  totalGrossAnnual: number;
 
   // Phase summary metrics
-  earlyPhaseNetBiweekly: number; // Paychecks before maxing out 401k/HSA
+  earlyPhaseNetBiweekly: number; // Paychecks before maxing out 401k/HSA (and before raise)
+  postRaisePhaseNetBiweekly: number | null; // Paychecks after raise kicks in (before maxing out 401k/HSA)
   latePhaseNetBiweekly: number;  // Paychecks after 401k/HSA maxed out
-  maxOutPayPeriod401k: number | null; // Pay period when 401k reaches $24,500
+  maxOutPayPeriod401k: number | null; // Pay period when 401k reaches IRS cap
   maxOutPayPeriodHsa: number | null;  // Pay period when HSA reaches statutory cap
-  maxOutPayPeriodSS: number | null;   // Pay period when SS cap ($176,100) reached
+  maxOutPayPeriodSS: number | null;   // Pay period when SS cap reached
 }
 
 export interface TaxBreakdownResult {

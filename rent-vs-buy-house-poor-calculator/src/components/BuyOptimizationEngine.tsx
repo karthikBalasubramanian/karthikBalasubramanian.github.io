@@ -1,5 +1,6 @@
 import React from 'react';
 import type { UserHousingInputs, HousePoorAnalysis } from '../types';
+import { fmtCurrency as fmt } from '../utils/formatters';
 import { Home, CheckCircle2, Calculator } from 'lucide-react';
 
 interface BuyOptimizationEngineProps {
@@ -13,12 +14,17 @@ export const BuyOptimizationEngine: React.FC<BuyOptimizationEngineProps> = ({
   analysis,
   onChange,
 }) => {
+  const mode = inputs.assetType || 'primary_home';
   const spec = analysis.hedonicSpecMapping;
   const opt = analysis.expenseOptimization;
   const stress = analysis.stressTestMetrics;
-
-  const fmt = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
+  const bp = analysis.bigPurchase;
+  const activeTargetPrice =
+    mode === 'rentvest'
+      ? inputs.rentvestPropertyPrice
+      : mode === 'big_purchase'
+      ? inputs.bigPurchasePrice
+      : inputs.targetHomePrice;
 
   const applyCategoryTrim = (category: string, trimAmount: number) => {
     const currentCatVal = (inputs.lifestyle as any)[category] || 0;
@@ -57,45 +63,75 @@ export const BuyOptimizationEngine: React.FC<BuyOptimizationEngineProps> = ({
       {/* 4-Stage Architecture Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         
-        {/* STAGE 1 & 2: Reverse PITI & Hedonic Spec Mapping */}
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
-              <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 text-xs border border-emerald-800 font-mono">Stage 1 & 2</span>
-              <span>Hedonic Property Spec Mapping</span>
-            </div>
-            <span className="text-xs font-mono text-slate-400">{spec.zipCode} ({spec.cityName})</span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 text-center font-mono">
-            <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl">
-              <span className="text-[10px] text-slate-400 font-sans block">Max Affordable Home Price</span>
-              <span className="text-xl font-extrabold text-emerald-400 block">{fmt(analysis.maxSafeHomePrice)}</span>
-              <span className="text-[9px] text-slate-500 font-sans">Based on +${analysis.rainyDayBufferTarget}/mo buffer</span>
+        {/* STAGE 1 & 2: Hedonic Spec Mapping (Homes) OR Purchase Capacity Summary (Big Purchase) */}
+        {mode === 'big_purchase' && bp ? (
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
+                <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 text-xs border border-emerald-800 font-mono">Stage 1 &amp; 2</span>
+                <span>Purchase Capacity &amp; Upfront Runway</span>
+              </div>
+              <span className="text-xs font-mono text-slate-400">{bp.isCashPurchase ? 'All Cash' : `${inputs.bigPurchaseLoanTermYears}-Yr Loan`}</span>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl">
-              <span className="text-[10px] text-slate-400 font-sans block">Affordable SqFt</span>
-              <span className="text-xl font-extrabold text-cyan-400 block">{spec.affordableSqFt.toLocaleString()} sqft</span>
-              <span className="text-[9px] text-slate-500 font-sans">@ ${spec.pricePerSqFt}/sqft in {spec.zipCode}</span>
-            </div>
-          </div>
+            <div className="grid grid-cols-2 gap-3 text-center font-mono">
+              <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl">
+                <span className="text-[10px] text-slate-400 font-sans block">Max Safe Purchase Price</span>
+                <span className="text-xl font-extrabold text-emerald-400 block">{fmt(analysis.maxSafeHomePrice)}</span>
+                <span className="text-[9px] text-slate-500 font-sans">Preserves +${analysis.rainyDayBufferTarget}/mo buffer</span>
+              </div>
 
-          <div className="bg-emerald-950/40 border border-emerald-800/60 p-3.5 rounded-xl space-y-1.5 text-xs">
-            <div className="flex items-center justify-between text-emerald-200 font-semibold">
-              <span className="flex items-center gap-1.5">
-                <Home className="w-4 h-4 text-emerald-400" />
-                <span>Affordable Layout in ZIP {spec.zipCode}:</span>
-              </span>
-              <span className="font-mono text-white font-extrabold text-sm">
-                {spec.estimatedBeds} Beds • {spec.estimatedBaths} Baths
-              </span>
+              <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl">
+                <span className="text-[10px] text-slate-400 font-sans block">Months to Save Upfront Cash</span>
+                <span className="text-xl font-extrabold text-cyan-400 block">{bp.monthsToSaveUpfrontCash} mos</span>
+                <span className="text-[9px] text-slate-500 font-sans">For {fmt(bp.downPaymentAmount)} upfront</span>
+              </div>
             </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
-              With your current monthly surplus cash, you can comfortably buy a <strong className="text-emerald-300">{spec.estimatedBeds}-Bed / {spec.estimatedBaths}-Bath home (~{spec.affordableSqFt.toLocaleString()} sqft)</strong> in {spec.cityName} today while preserving a +${analysis.rainyDayBufferTarget}/mo rainy day cushion!
-            </p>
+
+            <div className="bg-emerald-950/40 border border-emerald-800/60 p-3.5 rounded-xl text-[11px] text-slate-300 leading-relaxed font-sans">
+              After keeping your <strong className="text-amber-300">{fmt(inputs.currentRent)}/mo</strong> housing payment and lifestyle budget, you can safely allocate up to <strong className="text-emerald-300">{fmt(Math.max(0, analysis.surplusCashBeforeHousing - inputs.currentRent - analysis.rainyDayBufferTarget))}/mo</strong> toward "{bp.purchaseName}".
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
+                <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 text-xs border border-emerald-800 font-mono">Stage 1 &amp; 2</span>
+                <span>Hedonic Property Spec Mapping</span>
+              </div>
+              <span className="text-xs font-mono text-slate-400">{spec.zipCode} ({spec.cityName})</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-center font-mono">
+              <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl">
+                <span className="text-[10px] text-slate-400 font-sans block">Max Affordable Property Price</span>
+                <span className="text-xl font-extrabold text-emerald-400 block">{fmt(analysis.maxSafeHomePrice)}</span>
+                <span className="text-[9px] text-slate-500 font-sans">Based on +${analysis.rainyDayBufferTarget}/mo buffer</span>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 p-3 rounded-xl">
+                <span className="text-[10px] text-slate-400 font-sans block">Affordable SqFt</span>
+                <span className="text-xl font-extrabold text-cyan-400 block">{spec.affordableSqFt.toLocaleString()} sqft</span>
+                <span className="text-[9px] text-slate-500 font-sans">@ ${spec.pricePerSqFt}/sqft in {spec.zipCode}</span>
+              </div>
+            </div>
+
+            <div className="bg-emerald-950/40 border border-emerald-800/60 p-3.5 rounded-xl space-y-1.5 text-xs">
+              <div className="flex items-center justify-between text-emerald-200 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <Home className="w-4 h-4 text-emerald-400" />
+                  <span>Affordable Layout in ZIP {spec.zipCode}:</span>
+                </span>
+                <span className="font-mono text-white font-extrabold text-sm">
+                  {spec.estimatedBeds} Beds • {spec.estimatedBaths} Baths
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
+                With your current monthly surplus cash, you can comfortably buy a <strong className="text-emerald-300">{spec.estimatedBeds}-Bed / {spec.estimatedBaths}-Bath home (~{spec.affordableSqFt.toLocaleString()} sqft)</strong> in {spec.cityName} today while preserving a +${analysis.rainyDayBufferTarget}/mo rainy day cushion!
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* STAGE 3: Lifestyle Expense Optimization Matrix */}
         <div className="bg-slate-950 border border-slate-800 rounded-xl p-5 space-y-4">
@@ -114,7 +150,7 @@ export const BuyOptimizationEngine: React.FC<BuyOptimizationEngineProps> = ({
           {opt.monthlyPaymentGap > 0 ? (
             <div className="space-y-2 text-xs">
               <p className="text-[11px] text-slate-300">
-                To unlock your target <strong className="text-white">{fmt(inputs.targetHomePrice)}</strong> dream home today, trim these lifestyle categories:
+                To unlock your target <strong className="text-white">{fmt(activeTargetPrice)}</strong> purchase today, trim these lifestyle categories:
               </p>
 
               <div className="space-y-1.5 font-mono">
@@ -147,7 +183,7 @@ export const BuyOptimizationEngine: React.FC<BuyOptimizationEngineProps> = ({
               <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto" />
               <span className="font-bold text-emerald-300 block">Zero Payment Shortfall!</span>
               <p className="text-slate-300 text-[11px]">
-                Your current monthly income and lifestyle budget easily support your target home price of {fmt(inputs.targetHomePrice)}!
+                Your current monthly income and lifestyle budget easily support your target price of {fmt(activeTargetPrice)}!
               </p>
             </div>
           )}

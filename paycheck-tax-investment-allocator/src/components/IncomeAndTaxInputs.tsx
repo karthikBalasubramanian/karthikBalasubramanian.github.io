@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { UserFinancialInputs, FilingStatus } from '../types';
 import { US_STATES } from '../data/taxRates';
+import { BIWEEKLY_PERIOD_MONTHS } from '../utils/taxCalculator';
 import { motion, AnimatePresence } from 'motion/react';
-import { DollarSign, MapPin, Users, Calendar, Zap, ShieldCheck, Sparkles, Building2, ChevronDown, ChevronUp, Edit3, ArrowDownCircle } from 'lucide-react';
+import { DollarSign, MapPin, Users, Calendar, Zap, ShieldCheck, Sparkles, Building2, ChevronDown, ChevronUp, Edit3, ArrowDownCircle, TrendingUp } from 'lucide-react';
 
 interface IncomeAndTaxInputsProps {
   inputs: UserFinancialInputs;
@@ -30,6 +31,10 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
 
   const annualSalary = inputs.payFrequency === 'biweekly' ? inputs.grossSalary * 26 : inputs.grossSalary;
   const biweeklySalary = inputs.payFrequency === 'annual' ? Math.round(inputs.grossSalary / 26) : inputs.grossSalary;
+  const bonusPeriodNum = Math.min(26, Math.max(1, inputs.bonusPayPeriodNumber || 4));
+  const payIncreasePct = Math.max(0, inputs.expectedYearlyPayIncreasePercent ?? 0);
+  const raisedBiweeklySalary = Math.round(biweeklySalary * (1 + payIncreasePct / 100));
+  const raiseStartPeriod = payIncreasePct > 0 && bonusPeriodNum < 26 ? bonusPeriodNum + 1 : null;
   
   const bonusVal = Math.round(
     (inputs.annualBonusIsPercent ?? true)
@@ -84,7 +89,14 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
               {bonusVal > 0 && (
                 <span className="bg-amber-950/80 border border-amber-800/60 text-amber-300 font-mono text-[11px] px-2.5 py-1 rounded-lg flex items-center gap-1">
                   <Sparkles className="w-3 h-3 text-amber-400" />
-                  +${bonusVal.toLocaleString()} Bonus/yr
+                  +${bonusVal.toLocaleString()} Bonus (#{bonusPeriodNum})
+                </span>
+              )}
+
+              {raiseStartPeriod && (
+                <span className="bg-emerald-950/80 border border-emerald-800/60 text-emerald-300 font-mono text-[11px] px-2.5 py-1 rounded-lg flex items-center gap-1">
+                  <TrendingUp className="w-3 h-3 text-emerald-400" />
+                  +{payIncreasePct}% Raise from #{raiseStartPeriod}
                 </span>
               )}
             </div>
@@ -334,7 +346,7 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-200 mb-1">
                     Bonus Amount ({inputs.annualBonusIsPercent ? '% of Gross Salary' : 'Fixed $'})
@@ -362,6 +374,87 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-200 mb-1">
+                    Bonus Paid On Paycheck #
+                  </label>
+                  <select
+                    value={bonusPeriodNum}
+                    onChange={(e) => onChange({ bonusPayPeriodNumber: parseInt(e.target.value) || 4 })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg py-2 px-3 text-xs font-mono font-bold text-amber-200 focus:outline-none focus:border-amber-500"
+                  >
+                    {Array.from({ length: 26 }, (_, i) => i + 1).map((num) => (
+                      <option key={num} value={num}>
+                        Paycheck #{num} ({BIWEEKLY_PERIOD_MONTHS[num - 1]})
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[10px] text-slate-400 block mt-1">
+                    Typically 3rd or 4th paycheck
+                  </span>
+                </div>
+
+                <div className="lg:col-span-2 bg-emerald-950/30 border border-emerald-700/40 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
+                      <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Expected Yearly Pay Increase (%)</span>
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {[0, 3, 5, 8, 10].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => onChange({ expectedYearlyPayIncreasePercent: pct })}
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded border transition-all ${
+                            payIncreasePct === pct
+                              ? 'bg-emerald-600 text-white border-emerald-400'
+                              : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className="relative w-28 shrink-0">
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.5}
+                        value={inputs.expectedYearlyPayIncreasePercent ?? 0}
+                        onChange={(e) =>
+                          onChange({ expectedYearlyPayIncreasePercent: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)) })
+                        }
+                        className="w-full bg-slate-900 border border-emerald-700/60 rounded-lg py-1.5 px-3 text-xs font-mono font-bold text-emerald-200 focus:outline-none focus:border-emerald-400"
+                      />
+                      <span className="absolute right-2.5 top-1.5 text-emerald-400 text-xs font-bold">%</span>
+                    </div>
+
+                    <div className="text-[11px] text-slate-300 leading-tight">
+                      {raiseStartPeriod ? (
+                        <>
+                          <span className="text-emerald-300 font-semibold block">
+                            Applies starting Paycheck #{raiseStartPeriod} ({BIWEEKLY_PERIOD_MONTHS[raiseStartPeriod - 1]})
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-300">
+                            ${biweeklySalary.toLocaleString()} → <strong className="text-emerald-300">${raisedBiweeklySalary.toLocaleString()}/bw</strong>
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-slate-400 text-[10px]">
+                          Set &gt; 0% to model post-bonus base salary raise on paychecks after #{bonusPeriodNum}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center pt-1">
                 <div className="space-y-2.5 col-span-1 sm:col-span-2 pt-1">
                   <div className="flex items-center gap-2.5">
                     <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -374,7 +467,7 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                       <div className="w-8 h-4.5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-amber-500"></div>
                     </label>
                     <span className="text-xs font-bold text-slate-100">
-                      Apply 401(k) % &amp; Match to Bonus <span className="text-amber-300 font-mono font-semibold">(capped at $24.5k limit at Paycheck #4)</span>
+                      Apply 401(k) % &amp; Match to Bonus <span className="text-amber-300 font-mono font-semibold">(capped at IRS limit at Paycheck #{bonusPeriodNum})</span>
                     </span>
                   </div>
 
@@ -389,7 +482,7 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                       <div className="w-8 h-4.5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-teal-500"></div>
                     </label>
                     <span className="text-xs font-bold text-slate-100">
-                      Apply HSA to Bonus <span className="text-teal-300 font-mono font-semibold">(capped at statutory limit at Paycheck #4)</span>
+                      Apply HSA to Bonus <span className="text-teal-300 font-mono font-semibold">(capped at statutory limit at Paycheck #{bonusPeriodNum})</span>
                     </span>
                   </div>
 
@@ -404,7 +497,7 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                       <div className="w-8 h-4.5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-indigo-500"></div>
                     </label>
                     <span className="text-xs font-bold text-slate-100">
-                      Apply ESPP % to Bonus <span className="text-indigo-300 font-mono font-semibold">(capped at $21.25k limit at Paycheck #4)</span>
+                      Apply ESPP % to Bonus <span className="text-indigo-300 font-mono font-semibold">(capped at $21.25k limit at Paycheck #{bonusPeriodNum})</span>
                     </span>
                   </div>
                 </div>

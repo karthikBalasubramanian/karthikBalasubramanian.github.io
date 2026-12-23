@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import type { UserHousingInputs } from './types';
 import { analyzeHousePoorStatus } from './utils/calculator';
 import { Header } from './components/Header';
@@ -7,6 +7,7 @@ import { AssetTypeSelector } from './components/AssetTypeSelector';
 import { LifestyleBudgetInputs } from './components/LifestyleBudgetInputs';
 import { PropertySearchInputs } from './components/PropertySearchInputs';
 import { HousePoorDiagnosisCard } from './components/HousePoorDiagnosisCard';
+import { LocalBuyerBracketCard } from './components/LocalBuyerBracketCard';
 import { BuyOptimizationEngine } from './components/BuyOptimizationEngine';
 import { InstitutionalDecisionEngine } from './components/InstitutionalDecisionEngine';
 import { HomeReadinessTimelineChart } from './components/HomeReadinessTimelineChart';
@@ -41,6 +42,33 @@ const DEFAULT_HOUSING_INPUTS: UserHousingInputs = {
   hoaMonthly: 0,
   includeMaintenanceInPiti: true,
   maintenancePercentAnnual: 1.0,
+
+  // Mode 2: Rentvesting (Rent Locally + Buy Outside City)
+  rentvestZipCode: '78704',
+  rentvestCityName: 'Austin',
+  rentvestPropertyPrice: 425000,
+  rentvestDownPaymentPercent: 20,
+  rentvestInterestRate: 7.0,
+  rentvestLoanTermYears: 30,
+  rentvestPropertyTaxRate: 1.8,
+  rentvestInsuranceAnnual: 2200,
+  rentvestHoaMonthly: 0,
+  rentvestMaintenancePercentAnnual: 1.0,
+  rentvestExpectedMonthlyRent: 2800,
+  rentvestPropertyMgmtPercent: 10,
+  rentvestVacancyPercent: 6,
+
+  // Mode 3: Big Purchase Stress-Test (Additive on top of current housing)
+  bigPurchasePreset: 'vehicle',
+  bigPurchaseName: 'Family SUV / EV',
+  bigPurchasePrice: 55000,
+  bigPurchaseFinancing: 'loan',
+  bigPurchaseDownPaymentPercent: 20,
+  bigPurchaseInterestRate: 6.5,
+  bigPurchaseLoanTermYears: 5,
+  bigPurchaseMonthlyUpkeep: 250,
+  bigPurchaseMonthlyIncomeOffset: 0,
+  bigPurchaseAnnualDepreciationPercent: 12,
 
   rainyDayBufferTarget: 500,
   annualSalaryRaisePercent: 3.0,
@@ -94,6 +122,24 @@ const HOUSING_RANGES: Partial<Record<keyof UserHousingInputs, [number, number]>>
   homeInsuranceAnnual: [0, 200000],
   hoaMonthly: [0, 50000],
   maintenancePercentAnnual: [0, 20],
+  rentvestPropertyPrice: [0, 50000000],
+  rentvestDownPaymentPercent: [0, 100],
+  rentvestInterestRate: [0, 30],
+  rentvestLoanTermYears: [1, 50],
+  rentvestPropertyTaxRate: [0, 15],
+  rentvestInsuranceAnnual: [0, 100000],
+  rentvestHoaMonthly: [0, 20000],
+  rentvestMaintenancePercentAnnual: [0, 20],
+  rentvestExpectedMonthlyRent: [0, 100000],
+  rentvestPropertyMgmtPercent: [0, 30],
+  rentvestVacancyPercent: [0, 50],
+  bigPurchasePrice: [0, 50000000],
+  bigPurchaseDownPaymentPercent: [0, 100],
+  bigPurchaseInterestRate: [0, 30],
+  bigPurchaseLoanTermYears: [1, 40],
+  bigPurchaseMonthlyUpkeep: [0, 100000],
+  bigPurchaseMonthlyIncomeOffset: [0, 100000],
+  bigPurchaseAnnualDepreciationPercent: [-20, 50],
   rainyDayBufferTarget: [0, 100000],
   annualSalaryRaisePercent: [-20, 50],
 };
@@ -101,6 +147,10 @@ const HOUSING_RANGES: Partial<Record<keyof UserHousingInputs, [number, number]>>
 function parseHousingInputs(raw: unknown): UserHousingInputs {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const base = sanitizeObject(src, DEFAULT_HOUSING_INPUTS, HOUSING_RANGES);
+  // Migrate legacy assetType values from older localStorage/share links
+  if (base.assetType !== 'primary_home' && base.assetType !== 'rentvest' && base.assetType !== 'big_purchase') {
+    base.assetType = (src.assetType === 'second_home' ? 'rentvest' : 'big_purchase') as UserHousingInputs['assetType'];
+  }
   base.lifestyle = sanitizeObject(src.lifestyle, DEFAULT_HOUSING_INPUTS.lifestyle, {
     groceries: [0, 100000],
     utilities: [0, 100000],
@@ -176,7 +226,7 @@ export default function App() {
     } catch { /* ignore */ }
   };
 
-  const analysis = analyzeHousePoorStatus(inputs);
+  const analysis = useMemo(() => analyzeHousePoorStatus(inputs), [inputs]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased pb-20">
@@ -213,7 +263,14 @@ export default function App() {
         {/* Primary Decision Engine: House Poor Diagnosis Card */}
         <HousePoorDiagnosisCard
           inputs={inputs}
+          analysis={analysis}
           onChange={handleInputChange}
+        />
+
+        {/* Local Buyer Affordability Bracket (Redfin County Affordability Tracker) */}
+        <LocalBuyerBracketCard
+          inputs={inputs}
+          analysis={analysis}
         />
 
         {/* 4-Stage Buy-Optimization & Sensitivity Engine */}
@@ -236,7 +293,7 @@ export default function App() {
         />
 
         {/* Step 3 Cue Banner -> Child Financial Investment Planner */}
-        <Step3ChildPlannerCTA inputs={inputs} />
+        <Step3ChildPlannerCTA inputs={inputs} analysis={analysis} />
 
       </main>
     </div>

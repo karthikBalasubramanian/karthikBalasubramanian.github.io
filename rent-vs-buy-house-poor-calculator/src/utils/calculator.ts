@@ -1,14 +1,225 @@
 import type {
   UserHousingInputs,
+  LifestyleExpenses,
   MortgageBreakdown,
   HousePoorAnalysis,
-  NetWorthProjectionPoint,
   HedonicSpecMapping,
   ExpenseOptimizationRecommendation,
   StressTestMetrics,
   InstitutionalAnalysis,
+  RentvestAnalysis,
+  BigPurchaseAnalysis,
 } from '../types';
 import { lookupZipCode } from '../data/zipDatabase';
+
+export function sumLifestyleExpenses(l: LifestyleExpenses): number {
+  return (
+    (l.groceries || 0) +
+    (l.utilities || 0) +
+    (l.carPaymentInsurance || 0) +
+    (l.subscriptionsStreaming || 0) +
+    (l.diningOutEntertainment || 0) +
+    (l.healthMedical || 0) +
+    (l.otherMisc || 0)
+  );
+}
+
+function calcMonthlyPayment(principal: number, annualRatePct: number, termYears: number): number {
+  if (principal <= 0 || termYears <= 0) return 0;
+  const n = termYears * 12;
+  const r = annualRatePct / 100 / 12;
+  if (r <= 0) return principal / n;
+  return (principal * (r * Math.pow(1 + r, n))) / (Math.pow(1 + r, n) - 1);
+}
+
+function calcRemainingBalance(principal: number, annualRatePct: number, termYears: number, monthsElapsed: number): number {
+  if (principal <= 0 || termYears <= 0) return 0;
+  const n = termYears * 12;
+  if (monthsElapsed >= n) return 0;
+  const r = annualRatePct / 100 / 12;
+  if (r <= 0) return principal * (1 - monthsElapsed / n);
+  const factor = Math.pow(1 + r, n);
+  const elapsedFactor = Math.pow(1 + r, monthsElapsed);
+  return Math.max(0, principal * ((factor - elapsedFactor) / (factor - 1)));
+}
+
+export function calculateRentvestBreakdown(inputs: UserHousingInputs): RentvestAnalysis {
+  const price = Math.max(0, inputs.rentvestPropertyPrice || 425000);
+  const downPct = Math.min(100, Math.max(0, inputs.rentvestDownPaymentPercent ?? 20));
+  const downPaymentAmount = price * (downPct / 100);
+  const closingCosts = Math.round(price * 0.03);
+  const totalCashInvested = downPaymentAmount + closingCosts;
+  const loanAmount = Math.max(0, price - downPaymentAmount);
+
+  const rate = inputs.rentvestInterestRate ?? 7.0;
+  const term = inputs.rentvestLoanTermYears || 30;
+  const monthlyPrincipalAndInterest = calcMonthlyPayment(loanAmount, rate, term);
+
+  const zipData = lookupZipCode(inputs.rentvestZipCode || '78704', inputs.state);
+  const taxRate = inputs.rentvestPropertyTaxRate ?? zipData.propertyTaxRate;
+  const monthlyPropertyTax = (price * (taxRate / 100)) / 12;
+  const monthlyInsurance = (inputs.rentvestInsuranceAnnual ?? Math.round(price * 0.005)) / 12;
+  const monthlyPmi = downPct < 20 ? (loanAmount * 0.0085) / 12 : 0;
+  const monthlyHoa = inputs.rentvestHoaMonthly || 0;
+  const monthlyMaintenance = (price * ((inputs.rentvestMaintenancePercentAnnual ?? 1.0) / 100)) / 12;
+
+  const totalPropertyPiti =
+    monthlyPrincipalAndInterest +
+    monthlyPropertyTax +
+    monthlyInsurance +
+    monthlyPmi +
+    monthlyHoa +
+    monthlyMaintenance;
+
+  const grossMonthlyRent = Math.max(0, inputs.rentvestExpectedMonthlyRent || 0);
+  const vacancyPct = Math.min(50, Math.max(0, inputs.rentvestVacancyPercent ?? 6));
+  const mgmtPct = Math.min(30, Math.max(0, inputs.rentvestPropertyMgmtPercent ?? 10));
+
+  const vacancyLossMonthly = grossMonthlyRent * (vacancyPct / 100);
+  const collectedRent = Math.max(0, grossMonthlyRent - vacancyLossMonthly);
+  const propertyMgmtMonthly = collectedRent * (mgmtPct / 100);
+  const effectiveMonthlyRent = Math.max(0, collectedRent - propertyMgmtMonthly);
+
+  // Positive = out-of-pocket monthly top-up; Negative = positive cashflow reducing total housing cost
+  const netMonthlyPropertyCarry = totalPropertyPiti - effectiveMonthlyRent;
+  const localRent = inputs.currentRent || 3000;
+  const combinedMonthlyHousingCost = Math.max(0, localRent + netMonthlyPropertyCarry);
+
+  // Operating NOI (excludes debt service)
+  const monthlyOperatingExpenses = monthlyPropertyTax + monthlyInsurance + monthlyHoa + monthlyMaintenance + vacancyLossMonthly + propertyMgmtMonthly;
+  const annualNoi = (grossMonthlyRent - monthlyOperatingExpenses) * 12;
+  const capRatePercent = price > 0 ? Math.round((annualNoi / price) * 1000) / 10 : 0;
+
+  const annualNetCashflow = -netMonthlyPropertyCarry * 12;
+  const cashOnCashReturnPercent = totalCashInvested > 0
+    ? Math.round((annualNetCashflow / totalCashInvested) * 1000) / 10
+    : 0;
+
+  // 10-Yr Net Worth: Rentvest (Property Equity + Reinvested Positive Cashflow) vs Rent Locally + Invest in S&P 500 (7%)
+  const rMkt = 0.07;
+  const rHome = 0.035; // Conservative 3.5% out-of-area appreciation
+  const propVal10Yr = price * Math.pow(1 + rHome, 10);
+  const remBalance10Yr = calcRemainingBalance(loanAmount, rate, term, 120);
+  const propEquity10Yr = Math.max(0, propVal10Yr * 0.94 - remBalance10Yr);
+
+  const positiveMonthlyCf = Math.max(0, -netMonthlyPropertyCarry);
+  const positiveCfFv = (positiveMonthlyCf * 12) * ((Math.pow(1 + rMkt, 10) - 1) / rMkt);
+  const positiveCfInvested = positiveMonthlyCf * 120;
+  const positiveCfPostTax = positiveCfInvested + Math.max(0, positiveCfFv - positiveCfInvested) * 0.85;
+  const rentvestNetWorth10Yr = Math.round(propEquity10Yr + positiveCfPostTax);
+
+  // Alternative: Keep renting locally and invest the down payment + closing costs + any monthly top-up in S&P 500
+  const monthlyTopUp = Math.max(0, netMonthlyPropertyCarry);
+  const spxUpfront10Yr = totalCashInvested * Math.pow(1 + rMkt, 10);
+  const spxTopUpFv = (monthlyTopUp * 12) * ((Math.pow(1 + rMkt, 10) - 1) / rMkt);
+  const spxTotalInvested = totalCashInvested + monthlyTopUp * 120;
+  const spxGross10Yr = spxUpfront10Yr + spxTopUpFv;
+  const rentAndInvestSpx10Yr = Math.round(spxTotalInvested + Math.max(0, spxGross10Yr - spxTotalInvested) * 0.85);
+
+  // Stress test: if vacancy doubles
+  const stressedVacancy = grossMonthlyRent * (Math.min(50, vacancyPct * 2) / 100);
+  const stressedCollected = Math.max(0, grossMonthlyRent - stressedVacancy);
+  const stressedEffective = Math.max(0, stressedCollected * (1 - mgmtPct / 100));
+  const stressedMonthlyCarryIfVacancyDoubles = Math.round(totalPropertyPiti - stressedEffective);
+
+  return {
+    propertyPrice: price,
+    downPaymentAmount,
+    closingCosts,
+    totalCashInvested,
+    loanAmount,
+    monthlyPrincipalAndInterest,
+    monthlyPropertyTax,
+    monthlyInsurance,
+    monthlyPmi,
+    monthlyHoa,
+    monthlyMaintenance,
+    totalPropertyPiti,
+    grossMonthlyRent,
+    vacancyLossMonthly,
+    propertyMgmtMonthly,
+    effectiveMonthlyRent,
+    netMonthlyPropertyCarry,
+    combinedMonthlyHousingCost,
+    capRatePercent,
+    cashOnCashReturnPercent,
+    rentvestNetWorth10Yr,
+    rentAndInvestSpx10Yr,
+    netWorthDelta10Yr: rentvestNetWorth10Yr - rentAndInvestSpx10Yr,
+    stressedMonthlyCarryIfVacancyDoubles,
+  };
+}
+
+export function calculateBigPurchaseBreakdown(inputs: UserHousingInputs): BigPurchaseAnalysis {
+  const price = Math.max(0, inputs.bigPurchasePrice || 55000);
+  const isCashPurchase = inputs.bigPurchaseFinancing === 'cash';
+  const downPct = isCashPurchase ? 100 : Math.min(100, Math.max(0, inputs.bigPurchaseDownPaymentPercent ?? 20));
+  const downPaymentAmount = price * (downPct / 100);
+  const loanAmount = isCashPurchase ? 0 : Math.max(0, price - downPaymentAmount);
+
+  const rate = inputs.bigPurchaseInterestRate ?? 6.5;
+  const term = inputs.bigPurchaseLoanTermYears || 5;
+  const monthlyLoanPayment = isCashPurchase ? 0 : calcMonthlyPayment(loanAmount, rate, term);
+
+  const monthlyUpkeep = Math.max(0, inputs.bigPurchaseMonthlyUpkeep || 0);
+  const monthlyIncomeOffset = Math.max(0, inputs.bigPurchaseMonthlyIncomeOffset || 0);
+  const netMonthlyPurchaseCost = Math.max(0, monthlyLoanPayment + monthlyUpkeep - monthlyIncomeOffset);
+  const baselineHousing = inputs.currentRent || 3000;
+  const combinedMonthlyHousingAndPurchase = baselineHousing + netMonthlyPurchaseCost;
+
+  const totalLifestyle = sumLifestyleExpenses(inputs.lifestyle);
+  const currentMonthlySurplus = Math.max(100, (inputs.monthlyTakeHome || 9048) - totalLifestyle - baselineHousing);
+  const monthsToSaveUpfrontCash = Math.ceil(downPaymentAmount / currentMonthlySurplus);
+
+  // 5-Yr & 10-Yr Cash Outlay, Residual Value & Opportunity Cost (S&P 500 at 7%)
+  const loanMonths5Yr = Math.min(60, term * 12);
+  const loanMonths10Yr = Math.min(120, term * 12);
+  const netUpkeepMonthly = monthlyUpkeep - monthlyIncomeOffset;
+
+  const totalCashOutlay5Yr = Math.round(downPaymentAmount + monthlyLoanPayment * loanMonths5Yr + netUpkeepMonthly * 60);
+  const totalCashOutlay10Yr = Math.round(downPaymentAmount + monthlyLoanPayment * loanMonths10Yr + netUpkeepMonthly * 120);
+
+  // Positive depreciation shrinks value; negative depreciation means appreciation
+  const depRate = (inputs.bigPurchaseAnnualDepreciationPercent ?? 12) / 100;
+  const growthFactor = Math.max(0.05, 1 - depRate);
+  const estimatedResidualValue5Yr = Math.round(price * Math.pow(growthFactor, 5));
+  const estimatedResidualValue10Yr = Math.round(price * Math.pow(growthFactor, 10));
+  const remLoan5Yr = isCashPurchase ? 0 : calcRemainingBalance(loanAmount, rate, term, 60);
+  const trueNetCost5Yr = Math.round(totalCashOutlay5Yr - Math.max(0, estimatedResidualValue5Yr - remLoan5Yr));
+
+  // S&P 500 Opportunity Cost (7% annual compounded monthly)
+  const rMo = 0.07 / 12;
+  let spx5 = downPaymentAmount;
+  let spx10 = downPaymentAmount;
+  for (let m = 1; m <= 120; m++) {
+    const monthlyOutflow = (m <= term * 12 ? monthlyLoanPayment : 0) + Math.max(0, netUpkeepMonthly);
+    if (m <= 60) {
+      spx5 = spx5 * (1 + rMo) + monthlyOutflow;
+    }
+    spx10 = spx10 * (1 + rMo) + monthlyOutflow;
+  }
+
+  return {
+    purchaseName: inputs.bigPurchaseName || 'Big Purchase',
+    purchasePrice: price,
+    isCashPurchase,
+    downPaymentAmount,
+    loanAmount,
+    monthlyLoanPayment,
+    monthlyUpkeep,
+    monthlyIncomeOffset,
+    netMonthlyPurchaseCost,
+    combinedMonthlyHousingAndPurchase,
+    monthsToSaveUpfrontCash,
+    totalCashOutlay5Yr,
+    estimatedResidualValue5Yr,
+    trueNetCost5Yr,
+    opportunityCostSpx5Yr: Math.round(spx5),
+    totalCashOutlay10Yr,
+    estimatedResidualValue10Yr,
+    opportunityCostSpx10Yr: Math.round(spx10),
+  };
+}
 
 export function calculateMortgagePiti(inputs: UserHousingInputs): MortgageBreakdown {
   const homePrice = inputs.targetHomePrice || 850000;
@@ -80,44 +291,59 @@ export function generateRedfinMlsUrl(zipCode: string, beds: number, baths: numbe
 }
 
 export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnalysis {
+  const mode = inputs.assetType || 'primary_home';
   const monthlyNetTakeHome = inputs.monthlyTakeHome || 9048;
   const rainyDayBufferTarget = inputs.rainyDayBufferTarget ?? 500;
   const salaryRaisePct = inputs.annualSalaryRaisePercent ?? 3.0;
 
   // 1. Total Non-Housing Lifestyle Expenses
   const l = inputs.lifestyle;
-  const totalLifestyleExpenses =
-    (l.groceries || 0) +
-    (l.utilities || 0) +
-    (l.carPaymentInsurance || 0) +
-    (l.subscriptionsStreaming || 0) +
-    (l.diningOutEntertainment || 0) +
-    (l.healthMedical || 0) +
-    (l.otherMisc || 0);
+  const totalLifestyleExpenses = sumLifestyleExpenses(l);
 
   const surplusCashBeforeHousing = Math.max(0, monthlyNetTakeHome - totalLifestyleExpenses);
 
-  // 2. Buy Costs & Buffer Today (Year 0)
+  // 2. Mode-specific monthly cost & asset breakdown
   const mortgage = calculateMortgagePiti(inputs);
-  const monthlyBuyHousingCost = mortgage.totalMonthlyPiti;
+  const rentvest = mode === 'rentvest' ? calculateRentvestBreakdown(inputs) : undefined;
+  const bigPurchase = mode === 'big_purchase' ? calculateBigPurchaseBreakdown(inputs) : undefined;
+
+  const monthlyRentHousingCost = inputs.currentRent || 3000;
+  const monthlyBuyHousingCost =
+    mode === 'rentvest' && rentvest
+      ? rentvest.combinedMonthlyHousingCost
+      : mode === 'big_purchase' && bigPurchase
+      ? bigPurchase.combinedMonthlyHousingAndPurchase
+      : mortgage.totalMonthlyPiti;
+
   const leftoverCashBufferBuy = surplusCashBeforeHousing - monthlyBuyHousingCost;
   const housingNetPercentBuy = monthlyNetTakeHome > 0 ? (monthlyBuyHousingCost / monthlyNetTakeHome) * 100 : 0;
   const isReadyToBuyToday = leftoverCashBufferBuy >= rainyDayBufferTarget;
   const isHousePoorBuy = leftoverCashBufferBuy < rainyDayBufferTarget || housingNetPercentBuy > 45;
 
-  // 3. Rent Costs & Buffer
-  const monthlyRentHousingCost = inputs.currentRent || 3000;
+  // 3. Baseline Housing (Renting / Before Purchase) Buffer
   const leftoverCashBufferRent = surplusCashBeforeHousing - monthlyRentHousingCost;
   const housingNetPercentRent = monthlyNetTakeHome > 0 ? (monthlyRentHousingCost / monthlyNetTakeHome) * 100 : 0;
 
-  // Monthly Cash Flow Difference (Buying Cost vs Renting Cost)
+  // Monthly Cash Flow Difference vs Baseline Housing
   const monthlyRentSavings = monthlyBuyHousingCost - monthlyRentHousingCost;
 
-  // 4. Multi-Year Homeownership Readiness Simulation (Years 0 to 7)
+  // 4. Multi-Year Readiness Simulation (Years 0 to 7)
   const currentYear = new Date().getFullYear();
-  const homePrice = inputs.targetHomePrice || 850000;
-  const baseDownPayment = mortgage.downPaymentAmount;
-  const monthlySavingsWhileRenting = inputs.monthlyDownPaymentSavings ?? Math.max(500, monthlyRentSavings > 0 ? monthlyRentSavings : 1000);
+  const activePrice =
+    mode === 'rentvest' && rentvest
+      ? rentvest.propertyPrice
+      : mode === 'big_purchase' && bigPurchase
+      ? bigPurchase.purchasePrice
+      : (inputs.targetHomePrice || 850000);
+  const baseDownPayment =
+    mode === 'rentvest' && rentvest
+      ? rentvest.downPaymentAmount
+      : mode === 'big_purchase' && bigPurchase
+      ? bigPurchase.downPaymentAmount
+      : mortgage.downPaymentAmount;
+  const monthlySavingsWhileWaiting =
+    inputs.monthlyDownPaymentSavings ??
+    Math.max(500, leftoverCashBufferRent > 0 ? Math.min(leftoverCashBufferRent, 1500) : 500);
 
   const readinessTimeline = [];
   let readinessYear = 0;
@@ -125,27 +351,34 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
 
   for (let yr = 0; yr <= 7; yr++) {
     const simTakeHome = Math.round(monthlyNetTakeHome * Math.pow(1 + salaryRaisePct / 100, yr));
-    const extraDownPayment = yr * 12 * monthlySavingsWhileRenting;
+    const extraDownPayment = yr * 12 * monthlySavingsWhileWaiting;
     const simTotalDownPayment = baseDownPayment + extraDownPayment;
-    const simLoanAmount = Math.max(0, homePrice - simTotalDownPayment);
+    const simLoanAmount = Math.max(0, activePrice - simTotalDownPayment);
 
-    // Recalculate PITI with reduced loan amount
-    const annualInterestRate = inputs.interestRate || 6.5;
-    const monthlyRate = annualInterestRate / 100 / 12;
-    const totalPayments = (inputs.loanTermYears || 30) * 12;
-    let simPi = 0;
-    if (monthlyRate > 0 && totalPayments > 0 && simLoanAmount > 0) {
-      simPi = (simLoanAmount * (monthlyRate * Math.pow(1 + monthlyRate, totalPayments))) / (Math.pow(1 + monthlyRate, totalPayments) - 1);
+    let simMonthlyObligation = 0;
+    if (mode === 'rentvest' && rentvest) {
+      const simPi = calcMonthlyPayment(simLoanAmount, inputs.rentvestInterestRate ?? 7.0, inputs.rentvestLoanTermYears || 30);
+      const simPmi = activePrice > 0 && simTotalDownPayment / activePrice < 0.2 ? (simLoanAmount * 0.0085) / 12 : 0;
+      const simPropPiti = simPi + rentvest.monthlyPropertyTax + rentvest.monthlyInsurance + simPmi + rentvest.monthlyHoa + rentvest.monthlyMaintenance;
+      simMonthlyObligation = Math.round(Math.max(0, monthlyRentHousingCost + (simPropPiti - rentvest.effectiveMonthlyRent)));
+    } else if (mode === 'big_purchase' && bigPurchase) {
+      const simLoanPay = bigPurchase.isCashPurchase
+        ? 0
+        : calcMonthlyPayment(simLoanAmount, inputs.bigPurchaseInterestRate ?? 6.5, inputs.bigPurchaseLoanTermYears || 5);
+      const simNetPurchase = Math.max(0, simLoanPay + bigPurchase.monthlyUpkeep - bigPurchase.monthlyIncomeOffset);
+      simMonthlyObligation = Math.round(monthlyRentHousingCost + simNetPurchase);
+    } else {
+      const simPi = calcMonthlyPayment(simLoanAmount, inputs.interestRate || 6.5, inputs.loanTermYears || 30);
+      const zipData = lookupZipCode(inputs.zipCode, inputs.state);
+      const simTax = (activePrice * ((inputs.propertyTaxRate || zipData.propertyTaxRate) / 100)) / 12;
+      const simIns = (inputs.homeInsuranceAnnual || Math.round(activePrice * 0.0045)) / 12;
+      const simPmi = activePrice > 0 && simTotalDownPayment / activePrice < 0.2 ? (simLoanAmount * 0.0075) / 12 : 0;
+      const simHoa = (inputs.hasHoa ?? true) ? (inputs.hoaMonthly || 0) : 0;
+      const simMaint = (inputs.includeMaintenanceInPiti ?? true) ? (activePrice * ((inputs.maintenancePercentAnnual ?? 1.0) / 100)) / 12 : 0;
+      simMonthlyObligation = Math.round(simPi + simTax + simIns + simPmi + simHoa + simMaint);
     }
-    const zipData = lookupZipCode(inputs.zipCode, inputs.state);
-    const simTax = (homePrice * ((inputs.propertyTaxRate || zipData.propertyTaxRate) / 100)) / 12;
-    const simIns = (inputs.homeInsuranceAnnual || Math.round(homePrice * 0.0045)) / 12;
-    const simPmi = (simTotalDownPayment / homePrice) < 0.2 ? (simLoanAmount * 0.0075) / 12 : 0;
-    const simHoa = (inputs.hasHoa ?? true) ? (inputs.hoaMonthly || 0) : 0;
-    const simMaint = (inputs.includeMaintenanceInPiti ?? true) ? (homePrice * ((inputs.maintenancePercentAnnual ?? 1.0) / 100)) / 12 : 0;
 
-    const simPiti = Math.round(simPi + simTax + simIns + simPmi + simHoa + simMaint);
-    const simSurplus = Math.round(simTakeHome - totalLifestyleExpenses - simPiti);
+    const simSurplus = Math.round(simTakeHome - totalLifestyleExpenses - simMonthlyObligation);
     const isReady = simSurplus >= rainyDayBufferTarget;
 
     if (isReady && !foundReadiness) {
@@ -159,7 +392,7 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
       monthlyTakeHome: simTakeHome,
       totalDownPaymentSaved: Math.round(simTotalDownPayment),
       loanAmount: Math.round(simLoanAmount),
-      monthlyPiti: simPiti,
+      monthlyPiti: simMonthlyObligation,
       lifestyleExpenses: totalLifestyleExpenses,
       monthlyCashflowSurplus: simSurplus,
       isReadyToBuy: isReady,
@@ -170,31 +403,84 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
     readinessYear = 7;
   }
 
-  // 5. Decision Verdict Logic
+  // 5. Mode-Aware Decision Verdict Logic
   let verdictStatus: 'buy' | 'caution' | 'rent_recommended' = 'buy';
   let verdictTitle = '';
   let verdictMessage = '';
 
-  if (isReadyToBuyToday) {
-    verdictStatus = 'buy';
-    verdictTitle = '🟢 YOU ARE READY TO BUY TODAY!';
-    verdictMessage = `Buying this home leaves you with a healthy +$${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo cashflow surplus after all PITI and lifestyle expenses (exceeding your $${rainyDayBufferTarget}/mo rainy day buffer target)!`;
-  } else if (foundReadiness) {
-    verdictStatus = 'caution';
-    verdictTitle = `🎯 HUMBLE ROADMAP: READY TO BUY IN YEAR ${readinessYear} (${currentYear + readinessYear})`;
-    verdictMessage = `Buying today leaves only $${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo in cash buffer. But with 3% annual salary raises and saving while renting, you will be 100% ready to buy comfortably in Year ${readinessYear} (${currentYear + readinessYear}) with a +$${Math.round(readinessTimeline[readinessYear]?.monthlyCashflowSurplus || 0).toLocaleString()}/mo surplus!`;
+  if (mode === 'rentvest' && rentvest) {
+    if (isReadyToBuyToday) {
+      verdictStatus = 'buy';
+      verdictTitle = rentvest.netMonthlyPropertyCarry <= 0
+        ? '🟢 RENTVESTING WORKS TODAY (CASHFLOW POSITIVE!)'
+        : '🟢 RENTVESTING FITS YOUR BUDGET TODAY!';
+      verdictMessage = rentvest.netMonthlyPropertyCarry <= 0
+        ? `Keeping your $${Math.round(monthlyRentHousingCost).toLocaleString()}/mo local rent and buying in ${inputs.rentvestZipCode} generates +$${Math.round(-rentvest.netMonthlyPropertyCarry).toLocaleString()}/mo net rental cashflow — leaving a +$${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo total buffer!`
+        : `Keeping your $${Math.round(monthlyRentHousingCost).toLocaleString()}/mo local rent plus a $${Math.round(rentvest.netMonthlyPropertyCarry).toLocaleString()}/mo out-of-area property top-up still leaves +$${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo in cashflow buffer (above your $${rainyDayBufferTarget}/mo target).`;
+    } else if (foundReadiness) {
+      verdictStatus = 'caution';
+      verdictTitle = `🎯 RENTVEST ROADMAP: READY IN YEAR ${readinessYear} (${currentYear + readinessYear})`;
+      verdictMessage = `Covering local rent + this out-of-area property today leaves $${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo buffer. With ${salaryRaisePct}% annual raises and extra down payment savings, you hit comfortable cashflow in Year ${readinessYear} (${currentYear + readinessYear}).`;
+    } else {
+      verdictStatus = 'rent_recommended';
+      verdictTitle = '⚠️ TIGHT CASHFLOW — LOWER PRICE OR HIGHER YIELD NEEDED';
+      verdictMessage = `Local rent ($${Math.round(monthlyRentHousingCost).toLocaleString()}/mo) plus this property's $${Math.round(rentvest.netMonthlyPropertyCarry).toLocaleString()}/mo monthly top-up squeezes your buffer to $${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo. Look for a higher rent-to-price market or larger down payment.`;
+    }
+  } else if (mode === 'big_purchase' && bigPurchase) {
+    if (isReadyToBuyToday) {
+      verdictStatus = 'buy';
+      verdictTitle = `🟢 "${bigPurchase.purchaseName.toUpperCase()}" FITS YOUR CASHFLOW TODAY!`;
+      verdictMessage = bigPurchase.isCashPurchase
+        ? `Paying cash keeps your monthly impact to $${Math.round(bigPurchase.netMonthlyPurchaseCost).toLocaleString()}/mo (upkeep), leaving +$${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo buffer. At your current surplus, you can save the $${Math.round(bigPurchase.downPaymentAmount).toLocaleString()} cash price in ~${bigPurchase.monthsToSaveUpfrontCash} months.`
+        : `Adding $${Math.round(bigPurchase.netMonthlyPurchaseCost).toLocaleString()}/mo on top of your $${Math.round(monthlyRentHousingCost).toLocaleString()}/mo housing still leaves +$${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo in rainy-day buffer (above your $${rainyDayBufferTarget}/mo target).`;
+    } else if (foundReadiness) {
+      verdictStatus = 'caution';
+      verdictTitle = `🎯 WAIT & SAVE: COMFORTABLE IN YEAR ${readinessYear} (${currentYear + readinessYear})`;
+      verdictMessage = `Adding $${Math.round(bigPurchase.netMonthlyPurchaseCost).toLocaleString()}/mo today drops your cash buffer to $${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo. Waiting until Year ${readinessYear} (${currentYear + readinessYear}) with a bigger down payment keeps your lifestyle and savings intact.`;
+    } else {
+      verdictStatus = 'rent_recommended';
+      verdictTitle = `🚨 OVER-EXTENDED — SCALE DOWN "${bigPurchase.purchaseName.toUpperCase()}"`;
+      verdictMessage = `On top of your $${Math.round(monthlyRentHousingCost).toLocaleString()}/mo housing and $${Math.round(totalLifestyleExpenses).toLocaleString()}/mo lifestyle, this purchase leaves $${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo buffer. Consider a lower price point or paying more upfront.`;
+    }
   } else {
-    verdictStatus = 'rent_recommended';
-    verdictTitle = '🏠 RENT TODAY & BUILD DOWN PAYMENT';
-    verdictMessage = `Buying today leaves your monthly cashflow tight ($${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo buffer). We recommend renting today while accumulating a larger down payment to reach comfortable ownership!`;
+    if (isReadyToBuyToday) {
+      verdictStatus = 'buy';
+      verdictTitle = '🟢 YOU ARE READY TO BUY TODAY!';
+      verdictMessage = `Buying this home leaves you with a healthy +$${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo cashflow surplus after all PITI and lifestyle expenses (exceeding your $${rainyDayBufferTarget}/mo rainy day buffer target)!`;
+    } else if (foundReadiness) {
+      verdictStatus = 'caution';
+      verdictTitle = `🎯 HUMBLE ROADMAP: READY TO BUY IN YEAR ${readinessYear} (${currentYear + readinessYear})`;
+      verdictMessage = `Buying today leaves only $${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo in cash buffer. But with ${salaryRaisePct}% annual salary raises and saving while renting, you will be 100% ready to buy comfortably in Year ${readinessYear} (${currentYear + readinessYear}) with a +$${Math.round(readinessTimeline[readinessYear]?.monthlyCashflowSurplus || 0).toLocaleString()}/mo surplus!`;
+    } else {
+      verdictStatus = 'rent_recommended';
+      verdictTitle = '🏠 RENT TODAY & BUILD DOWN PAYMENT';
+      verdictMessage = `Buying today leaves your monthly cashflow tight ($${Math.round(leftoverCashBufferBuy).toLocaleString()}/mo buffer). We recommend renting today while accumulating a larger down payment to reach comfortable ownership!`;
+    }
   }
 
-  // 6. Max Safe Purchase Price calculation (where PITI = Surplus Cash - rainyDayBufferTarget)
-  const targetMaxMonthlyPiti = Math.max(1000, surplusCashBeforeHousing - rainyDayBufferTarget);
-  const maxSafeHomePrice = Math.round((inputs.targetHomePrice || 850000) * (targetMaxMonthlyPiti / Math.max(1, monthlyBuyHousingCost)));
+  // 6. Max Safe Purchase Price calculation
+  let maxSafeHomePrice = 0;
+  if (mode === 'rentvest' && rentvest) {
+    const maxAffordableTopUp = Math.max(0, surplusCashBeforeHousing - monthlyRentHousingCost - rainyDayBufferTarget);
+    const maxAffordablePropertyPiti = Math.max(500, rentvest.effectiveMonthlyRent + maxAffordableTopUp);
+    maxSafeHomePrice = Math.round(rentvest.propertyPrice * (maxAffordablePropertyPiti / Math.max(1, rentvest.totalPropertyPiti)));
+  } else if (mode === 'big_purchase' && bigPurchase) {
+    const maxAffordablePurchaseMonthly = Math.max(0, surplusCashBeforeHousing - monthlyRentHousingCost - rainyDayBufferTarget);
+    if (bigPurchase.isCashPurchase) {
+      maxSafeHomePrice = Math.round(maxAffordablePurchaseMonthly * 24); // 2-year cash savings capacity benchmark
+    } else {
+      const maxLoanMonthly = Math.max(0, maxAffordablePurchaseMonthly - bigPurchase.monthlyUpkeep + bigPurchase.monthlyIncomeOffset);
+      const monthlyPerDollar = calcMonthlyPayment(1 - (inputs.bigPurchaseDownPaymentPercent ?? 20) / 100, inputs.bigPurchaseInterestRate ?? 6.5, inputs.bigPurchaseLoanTermYears || 5);
+      maxSafeHomePrice = monthlyPerDollar > 0 ? Math.round(maxLoanMonthly / monthlyPerDollar) : 0;
+    }
+  } else {
+    const targetMaxMonthlyPiti = Math.max(1000, surplusCashBeforeHousing - rainyDayBufferTarget);
+    maxSafeHomePrice = Math.round((inputs.targetHomePrice || 850000) * (targetMaxMonthlyPiti / Math.max(1, monthlyBuyHousingCost)));
+  }
 
-  // 7. Stage 1 & 2: Hedonic Physical Spec Mapping
-  const zipRegionData = lookupZipCode(inputs.zipCode, inputs.state);
+  // 7. Stage 1 & 2: Hedonic Physical Spec Mapping (uses out-of-area ZIP in rentvest mode)
+  const activeZip = mode === 'rentvest' ? (inputs.rentvestZipCode || '78704') : inputs.zipCode;
+  const zipRegionData = lookupZipCode(activeZip, inputs.state);
   const ppsqft = zipRegionData.avgPricePerSqFt || 450;
   const affordableSqFt = Math.round(maxSafeHomePrice / ppsqft);
   let estimatedBeds = 3;
@@ -292,7 +578,8 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
     riskLabel,
   };
 
-  // 10. 5 Institutional Financial Engineering Layers
+  // 10. 5 Institutional Financial Engineering Layers (Primary Home)
+  const homePrice = inputs.targetHomePrice || 850000;
   // Layer 1: Unrecoverable Costs Equation
   const interestYear1Monthly = (mortgage.loanAmount * ((inputs.interestRate || 6.5) / 100)) / 12;
   const principalYear1Monthly = Math.max(0, mortgage.monthlyPrincipalAndInterest - interestYear1Monthly);
@@ -416,10 +703,10 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
   };
 
   const mlsSearchUrl = generateRedfinMlsUrl(
-    inputs.zipCode,
+    mode === 'rentvest' ? (inputs.rentvestZipCode || '78704') : inputs.zipCode,
     inputs.targetBeds,
     inputs.targetBaths,
-    inputs.targetHomePrice
+    mode === 'rentvest' ? (inputs.rentvestPropertyPrice || 425000) : inputs.targetHomePrice
   );
 
   return {
@@ -445,73 +732,9 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
     expenseOptimization,
     stressTestMetrics,
     institutional,
+    rentvest,
+    bigPurchase,
     maxSafeHomePrice,
     mlsSearchUrl,
   };
-}
-
-export function generateNetWorthComparison(inputs: UserHousingInputs): NetWorthProjectionPoint[] {
-  const points: NetWorthProjectionPoint[] = [];
-  const mortgage = calculateMortgagePiti(inputs);
-  const homePrice = inputs.targetHomePrice || 850000;
-  const downPayment = mortgage.downPaymentAmount;
-  const monthlyRent = inputs.currentRent || 3000;
-  const monthlyBuyPiti = mortgage.totalMonthlyPiti;
-
-  const homeAppreciationRate = 0.04; // 4% annual home value growth
-  const investmentReturnRate = 0.07; // 7% S&P 500 annual return
-  const monthlyInvestmentReturn = investmentReturnRate / 12;
-
-  let currentHomeValue = homePrice;
-  let remainingLoanBalance = mortgage.loanAmount;
-  let rentInvestedPortfolio = downPayment; // Renter starts with down payment in stock market
-
-  const annualInterestRate = inputs.interestRate || 6.5;
-  const monthlyInterestRate = annualInterestRate / 100 / 12;
-
-  for (let year = 0; year <= 10; year++) {
-    if (year === 0) {
-      points.push({
-        year: 0,
-        buyNetWorth: downPayment,
-        rentAndInvestNetWorth: downPayment,
-      });
-      continue;
-    }
-
-    // Simulate 12 months for year
-    for (let m = 1; m <= 12; m++) {
-      // Home appreciation
-      currentHomeValue *= 1 + homeAppreciationRate / 12;
-
-      // Mortgage amortization
-      if (remainingLoanBalance > 0) {
-        const interestForMonth = remainingLoanBalance * monthlyInterestRate;
-        const principalForMonth = Math.min(
-          remainingLoanBalance,
-          mortgage.monthlyPrincipalAndInterest - interestForMonth
-        );
-        remainingLoanBalance -= principalForMonth;
-      }
-
-      // Rent & Invest Portfolio Growth
-      rentInvestedPortfolio *= 1 + monthlyInvestmentReturn;
-      // If buying costs more than renting, renter invests the monthly savings
-      const monthlyDifference = monthlyBuyPiti - monthlyRent;
-      if (monthlyDifference > 0) {
-        rentInvestedPortfolio += monthlyDifference;
-      }
-    }
-
-    const buyNetWorth = Math.round(currentHomeValue - remainingLoanBalance);
-    const rentAndInvestNetWorth = Math.round(rentInvestedPortfolio);
-
-    points.push({
-      year,
-      buyNetWorth,
-      rentAndInvestNetWorth,
-    });
-  }
-
-  return points;
 }
