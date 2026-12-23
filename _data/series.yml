@@ -1,4 +1,4 @@
 kernel-engineering:
   title: Kernel Engineering Series
   description: From LLM serving economics and H100 silicon down to CUDA GEMMs, Tensor Cores, and FlashAttention.
-  upcoming: "Attention & FlashAttention (tiling + online softmax)"
+  upcoming: "The FlashAttention Ladder (causal skip, FA-2 & FA-3)"
