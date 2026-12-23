@@ -1,0 +1,214 @@
+---
+layout: post
+title: "From Unfused Attention to FlashAttention: Putting Kernel Engineering to Work"
+date: 2026-12-22
+description: "Bringing Parts 2–4 together on the heart of every modern LLM: why standard 4-kernel attention moves 6 GiB of throwaway intermediates on a 4,096-token prompt, and how FlashAttention uses tiling, online softmax, and Tensor Cores to keep everything on-chip."
+categories: [Inference Engineering]
+tags: [llm-inference, gpu-kernels, attention, flashattention, tensor-cores, hopper]
+series: kernel-engineering
+series_part: 5
+math: true
+---
+
+{% include series-nav.html %}
+
+Over the last three posts, we built up the core tools of GPU kernel engineering from the ground up: the H100 memory hierarchy and Roofline ridge ([Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/)), tiling, coalescing, and keeping intermediates on-chip ([Part 3](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/)), and how each Streaming Multiprocessor (SM) feeds mini-matrices to its Tensor Cores through `mma.sync`, fragments, `ldmatrix`, and XOR swizzling ([Part 4](/posts/beyond-cuda-cores-inside-tensor-cores/)).
+
+Now it is time to put all of those pieces to work on the operation at the center of every modern Large Language Model: **Attention**.
+
+We will start with a quick map of where attention sits inside a Transformer block, break down why **standard (unfused) attention** wastes gigabytes of HBM bandwidth and leaves our `989.4 TFLOP/s` Tensor Cores starving, and then introduce **FlashAttention**—showing how **tiling**, **online softmax**, and keeping every matrix multiply on **Tensor Cores** solve the bottleneck.
+
+*(If you want the geometric, first-principles intuition for dot products, cosine similarity, and why queries attend to keys, check out my earlier post, [The Flashlight and the Shadow](/ml/2026/09/02/utility_of_dot_products_in_attention.html). Here we jump straight to the matrix shapes and what happens on silicon.)*
+
+---
+
+## 1. Where Attention Lives in a Modern LLM
+
+At a high level, an LLM takes raw text, tokenizes it into integer **token IDs**, and maps each ID to a dense vector called a **token embedding**. Older Transformer architectures added a positional embedding right at this input stage. Modern LLMs generally skip additive positional embeddings at the input and inject position **inside** the attention block instead—most commonly via **RoPE** (Rotary Position Embeddings) applied to queries and keys before they are multiplied.
+
+Those input embeddings then pass through a stack of **Transformer blocks**. In a Pre-Norm block, data flows through:
+
+```text
+x → Norm → Attention → (+ Residual) → Norm → MLP / FFN → (+ Residual)
+```
+
+A few details have evolved over time: **RMSNorm** largely replaced LayerNorm, **dropout** is typically dropped in modern LLM pretraining, and many frontier models swap the dense feed-forward network (FFN) for a **Mixture of Experts (MoE)**. A single final output norm sits after the very last block, before predicting the next token.
+
+### Single-Head vs. Multi-Head Shapes
+
+Inside the **Attention** block, each token gathers context from the tokens before it. We project the input embeddings $X$ through three learned weight matrices: $W_Q$, $W_K$, and $W_V$.
+
+To keep the math concrete throughout this post, let's use a **Qwen-like model** in **`BF16` (2 bytes per number)** with:
+- Sequence length: **$N = 4,096$ tokens**
+- Embedding dimension: **$d_{\text{model}} = 4,096$** → input $X$ has shape **`(4096, 4096)`** (`32 MiB`)
+- **32 attention heads**, each with head dimension **$d_{\text{head}} = 128$** (`32 × 128 = 4,096`)
+
+For a **single attention head**, $W_Q$, $W_K$, and $W_V$ each have shape `(4096, 128)`. Multiplying $X$ by each produces three `(4096, 128)` matrices—one 128-number vector per token:
+- **Query ($Q = X W_Q$):** `(4096, 128)` — `1 MiB` per head (`32 MiB` across all 32 heads)
+- **Key ($K = X W_K$):** `(4096, 128)` — `1 MiB` per head (`32 MiB` across all 32 heads)
+- **Value ($V = X W_V$):** `(4096, 128)` — `1 MiB` per head (`32 MiB` across all 32 heads)
+
+*(Note: Many modern Qwen models use **Grouped-Query Attention (GQA)** to share fewer `K`/`V` heads across the 32 `Q` heads, which shrinks KV cache traffic during serving. Here we stick to standard 32-head attention so the core shapes and FlashAttention math stay easy to follow.)*
+
+Each head produces its own context-enriched output matrix $O$ of shape `(4096, 128)`. Once all 32 heads finish, we concatenate their outputs side by side back into `(4096, 4096)` and pass the result through the output projection $W_O$.
+
+### Standard Attention as 4 Unfused Kernels
+
+For a single head, standard (unfused) attention without a mask executes as **four separate kernels**:
+
+1. **Attention scores ($S = Q K^T$):** Multiplies `(4096, 128) × (128, 4096)` to produce **`S` of shape `(4096, 4096)`** (`32 MiB` per head, **`1,024 MiB` / `1 GiB` across all 32 heads**).
+2. **Scale:** Divides every score by $\sqrt{d_k} = \sqrt{128}$ so dot products stay well-scaled. Output `S'` is still `(4096, 4096)`.
+3. **Softmax ($P = \text{softmax}(S')$):** Turns each row of scores into **attention probabilities `P`** that sum to 1. Still `(4096, 4096)`.
+4. **Weighted value sum ($O = P V$):** Multiplies `(4096, 4096) × (4096, 128)` to produce the final context matrix **`O` of shape `(4096, 128)`** (`1 MiB` per head, `32 MiB` across all 32 heads).
+
+*(In causal decoder models, eager PyTorch adds a **5th kernel**—`masked_fill_`—to set future upper-triangular positions to $-\infty$ before softmax, adding yet another `(N, N)` round-trip to HBM.)*
+
+> **Where does the `(N, N)` square actually appear?** In **prefill** (reading the whole prompt at once) and **training** (forward and backward passes). During **decode** (generating one new token at a time), there is only **one** new query row meeting the cached keys and values, so the square never forms—decode is a separate KV-cache bandwidth problem.
+{: .prompt-info }
+
+---
+
+## 2. Why Unfused Attention Breaks on an H100
+
+On paper, those four steps look clean and harmless. On a real GPU like the H100, they hit two hard walls—and both come from **writing the `(N, N)` intermediate matrices (`S` and `P`) out to HBM and reading them right back**.
+
+### Problem 1: Quadratic (`O(N²)`) Memory & Wasted HBM Traffic
+
+The only tensor we actually want out of the attention block is **`O`**, shape `(4096, 128)`. Both `S` and `P` are **throwaway intermediates** of shape `(N, N)`. Whenever you double the prompt length (`N → 2N`), both the memory size of `S` and `P` and the compute FLOPs of `QK^T` and `PV` **quadruple (`4×`)**.
+
+Even at **`N = 4,096`** (`d_head = 128`, 32 heads, `BF16`), the `(N, N)` matrices are **`32×` larger** than `Q`, `K`, `V`, or `O`. Across all four unfused kernels, here is how many bytes travel across the HBM bus:
+
+| Kernel | Reads from HBM | Writes to HBM | Total (32 heads) |
+| :--- | :--- | :--- | :--- |
+| **1. `QK^T`** | `Q` + `K` (`64 MiB`) | `S` (`1,024 MiB`) | **1,088 MiB** |
+| **2. Scale** | `S` (`1,024 MiB`) | `S'` (`1,024 MiB`) | **2,048 MiB** |
+| **3. Softmax** | `S'` (`1,024 MiB`) | `P` (`1,024 MiB`) | **2,048 MiB** |
+| **4. `PV`** | `P` (`1,024 MiB`) + `V` (`32 MiB`) | `O` (`32 MiB`) | **1,088 MiB** |
+| **Total unfused** | | | **6,272 MiB** (`6,144 MiB` / **`6 GiB`** on `S/P` alone!) |
+{: .table .table-bordered .table-striped }
+
+Compare that to the actual inputs and outputs (`Q`, `K`, `V`, `O`), which total just **`128 MiB`**. That means **`98%` of theoretical HBM traffic (`6,144 / 6,272 MiB`)** is spent hauling throwaway intermediate matrices back and forth between HBM and the SMs.
+
+And at long context lengths, it gets far worse. For **`N = 32,768`** (a common native context window for Qwen3-class models), a single `(32,768 × 32,768)` matrix in `BF16` is **`2 GiB` per head**—**`64 GiB` across 32 heads** for *one* matrix. Holding both `S` and `P` (or raw and scaled copies of `S`) at once takes **`128 GiB`**, which already overflows an H100's **`80 GB` HBM3** in a single layer before you even count model weights.
+
+<div class="fa-fig" data-scene="hbm-traffic"></div>
+
+### Problem 2: Non-Matmul Steps Dominate Wall-Clock Time
+
+If you only counted arithmetic operations, you would think `scale` and `softmax` barely register next to the two matrix multiplies (`QK^T` and `PV`), which do **`4 × 32 × 4,096 × 4,096 × 128 = 274.9 billion` FLOPs** at `N = 4,096`.
+
+Yet in unfused attention, those in-between steps eat a huge share of **wall-clock time**. Why?
+- Both kernels pull an entire `(N, N)` matrix out of HBM and write a whole `(N, N)` matrix right back, giving them tiny arithmetic intensity—far left of the H100's **Roofline ridge** (`989.4 TFLOP/s ÷ 3.35 TB/s ≈ 295 FLOPs/byte` from [Part 2](/posts/why-faster-gpus-leave-lazy-kernels-starving/)).
+- On top of HBM traffic, softmax computes an exponential (`exp`) for every score, adding heavy work on the SM's special-function units (SFUs). Either way, our **989.4 TFLOP/s Tensor Cores** sit idle between matrix multiplies waiting for `S` and `P` to finish bouncing through HBM.
+
+---
+
+## 3. How FlashAttention Solves Both Bottlenecks
+
+**FlashAttention** asks a simple kernel-engineering question: *if `S` and `P` are throwaway intermediates, why do they ever leave the SM?*
+
+Instead of four separate kernels bouncing `(N, N)` matrices through HBM, FlashAttention **fuses all four steps into a single kernel** using two core ideas: **tiling on-chip** and **online softmax**.
+
+### Idea 1: Tile On-Chip — Keep Matrix Multiplies on Tensor Cores
+
+Just like we tiled matrix multiplication in [Part 3](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/), we split `Q`, `K`, and `V` into small blocks ("tiles") sized to fit inside each SM's fast on-chip **Shared Memory (up to 228 KB/SM)** and register file.
+
+Following the modern FlashAttention schedule:
+- We assign each SM a **tile of `Q` (`Q_i`)**. That SM owns the exact same output rows of **`O_i`**, initialized to zero in `FP32` registers.
+- Inside a loop, the SM streams small **tiles of `K` (`K_j`) and `V` (`V_j`)** from HBM into Shared Memory one pair at a time *(as many SMs run different `Q_i` tiles in parallel, the H100's 50 MB L2 cache naturally serves reused `K_j, V_j` tiles)*.
+- Every **matrix multiplication**—both **`S_ij = Q_i K_j^T`** and **`P̃_ij · V_j`**—runs on the **Tensor Cores**, using the same `mma.sync` / `wgmma`, register fragments, `ldmatrix`, and XOR-swizzled Shared Memory mechanics from [Part 4](/posts/beyond-cuda-cores-inside-tensor-cores/).
+- Every **non-matmul step**—scaling, causal masking, `max`, `exp`, and rescaling—runs right next door on the **CUDA cores and Special Function Units (SFUs)** inside the same SM sub-partition.
+- Each tiny `S_ij` tile is immediately discarded once `O_i` is updated in `FP32` registers. Only after looping over all `K_j, V_j` tiles does the SM write the finished `O_i` back to HBM **once**.
+
+<div class="fa-fig" data-scene="tiled-sm-flow"></div>
+
+### Idea 2: Safe Softmax → Online Softmax (1 Fused Sweep)
+
+At first glance, tiling attention looks impossible because **softmax needs the entire row**. In **`FP16`** (whose max value is **`65,504`**), `e^x` overflows as soon as a score exceeds **`~11.09`**—and real attention scores cross that regularly. To prevent overflow, kernels use **safe softmax**, subtracting the row maximum $m = \max(x)$ before exponentiating:
+
+$$\text{softmax}(x_k) = \frac{e^{x_k - m}}{\sum_r e^{x_r - m}}$$
+
+*(Even though `BF16` shares `FP32`'s huge exponent range and only overflows above `~88.72`, every framework still subtracts the row max because it costs almost nothing and works safely in both `FP16` and `BF16`.)*
+
+Normally, safe softmax sweeps a row **three times**: find the max, sum the exponentials, then divide. **Online softmax** (Milakov & Gimelshein, 2018) cuts standalone softmax from three sweeps to **two** by tracking the running max **$m$** and running sum **$\ell$** together—writing the final probabilities still takes a second sweep once the final sum is known.
+
+**Attention does even better:** it never needs to write the probabilities `P` at all—only the weighted value mix **`O`**! By carrying a third running value, the unnormalized output **$\tilde{O}_i$**, and dividing by $\ell$ once at the very end, FlashAttention finishes in **1 fused sweep** over keys and values:
+
+1. **Update the running max** when a new tile `S_ij` arrives:
+   $$m_{\text{new}} = \max(m_{\text{old}},\, m_{\text{tile}})$$
+2. **Compute the rescale factor** $\alpha = e^{m_{\text{old}} - m_{\text{new}}}$ and update the running sum:
+   $$\ell_{\text{new}} = \alpha \cdot \ell_{\text{old}} + \sum e^{S_{ij} - m_{\text{new}}}$$
+3. **Update the running output accumulator** `Õ_i` using the same rescale factor:
+   $$\tilde{O}_{\text{new}} = \alpha \cdot \tilde{O}_{\text{old}} + e^{S_{ij} - m_{\text{new}}} V_j$$
+4. **Normalize once at the very end** after the last `K_j, V_j` tile finishes:
+   $$O_i = \frac{\tilde{O}_{\text{final}}}{\ell_{\text{final}}}$$
+
+There is **zero approximation** here. Whenever a later tile produces a larger score, $\alpha = e^{m_{\text{old}} - m_{\text{new}}}$ shrinks both the previous running sum and the previous running output by the exact factor needed so every past and present term shares the same denominator.
+
+Click through the concrete 4-score example below to watch a bigger score in Tile 2 trigger the exact rescale—and match full-row safe softmax to the last decimal:
+
+<div class="fa-fig" data-scene="online-softmax"></div>
+
+---
+
+## 4. Putting It Together in Pseudocode
+
+Combining tiling, online softmax, and Tensor Cores, here is the entire fused FlashAttention forward pass for one `Q_i` tile:
+
+```text
+# Each SM owns one tile Q_i and its matching output rows O_i
+Q_i = load_from_HBM(Q, tile=i)                # pinned in Shared Memory (read once)
+O_i = zeros_fp32()                            # running unnormalized output in FP32 registers
+m_i = -inf                                    # running row-wise max
+l_i = 0                                       # running row-wise exp sum
+
+for each K_j, V_j tile from HBM into Shared Memory:
+
+    # 1. Tensor Cores: S_ij = Q_i @ K_j^T  (mma.sync / wgmma, Part 4)
+    S_ij = tensor_core_matmul(Q_i, K_j.T)
+
+    # 2. CUDA Cores / SFUs: scale, causal mask, and online softmax update
+    S_ij  = apply_scale_and_causal_mask(S_ij)
+    m_new = max(m_i, row_max(S_ij))
+    alpha = exp(m_i - m_new)                  # rescale factor for past tiles
+    P_ij  = exp(S_ij - m_new)                 # unnormalized tile weights
+    l_i   = alpha * l_i + row_sum(P_ij)
+
+    # 3. Rescale old output + Tensor Cores: accumulate P_ij @ V_j into FP32 O_i
+    O_i = alpha * O_i + tensor_core_matmul(cast_bf16(P_ij), V_j)
+    m_i = m_new
+    # S_ij and P_ij are discarded right here — never written to HBM!
+
+# 4. Divide once at the end and write finished O_i back to HBM once
+O_i = O_i / l_i
+store_to_HBM(O, tile=i, O_i)
+```
+
+*(During **training**, FlashAttention also stores one tiny $O(N)$ log-sum-exp vector per row—not the $O(N^2)$ matrix `P`—so the backward pass can recompute `S_ij` and `P_ij` on-chip with fast Tensor Cores instead of loading gigabytes from HBM.)*
+
+### What Changes—and What Doesn't
+
+- **Total FLOPs:** Still **`O(N² d)`** — FlashAttention computes the exact same matrix multiplies (`274.9 billion` FLOPs at `N = 4,096`), and training does slightly *more* FLOPs because of backward-pass recomputation.
+- **Peak HBM storage:** Drops from **`O(N²)`** (`2 GiB` of `S` and `P` at `N = 4,096`; **`128 GiB`** at `N = 32,768`) down to **`O(N)`** — `S` and `P` are never allocated in HBM at all.
+- **HBM traffic & arithmetic intensity:** Theoretically, FlashAttention reduces HBM traffic from $\Theta(Nd + N^2)$ to $\Theta(N^2 d^2 / M)$, where $M$ is on-chip SRAM size (and since $d^2 \ll M$ for typical head sizes, traffic shrinks dramatically). Eliminating those `(N, N)` HBM round-trips pushes arithmetic intensity sharply rightward on the Roofline—toward the compute-bound zone where our **989.4 TFLOP/s Tensor Cores** can stay busy.
+
+---
+
+### What's Next: The FlashAttention Optimization Ladder
+
+What we walked through here is the **core idea** behind FlashAttention. Just like our [CUDA GEMM ladder](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/) showed that a naive tiled kernel leaves huge performance on the table, a real high-speed FlashAttention kernel piles on another ladder of optimizations—**skipping masked causal tiles**, **deferred division and warp partitioning (FlashAttention-2)**, **hardware-async memory copies (`TMA`) and Hopper `wgmma` pipelining (FlashAttention-3)**, and **FP8**.
+
+In the next post, we will climb that **FlashAttention ladder** step by step—with real numbers and profiling showing how each optimization pushes attention closer to the H100's Tensor Core ceiling.
+
+---
+
+## Acknowledgments & References
+
+- **Learning acknowledgment:** Built while working through the [Vizuara AI Kernel Engineering Workshop](https://kernelworkshop.vizuara.ai/) by **Dr. Raj Dandekar** and [Vizuara AI Labs](https://vizuara.ai/).
+- **Core papers:**
+  - Tri Dao et al., [*FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness*](https://arxiv.org/abs/2205.14135) (2022)
+  - Tri Dao, [*FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning*](https://arxiv.org/abs/2307.08691) (2023)
+  - Maxim Milakov & Natalia Gimelshein, [*Online normalizer calculation for softmax*](https://arxiv.org/abs/1805.02867) (2018)
+- **Hardware specs:** [NVIDIA H100 Tensor Core GPU Datasheet](https://resources.nvidia.com/en-us-tensor-core/nvidia-tensor-core-gpu-datasheet) (`80 GB` HBM3, `3.35 TB/s`, `50 MB` L2 cache, `228 KB/SM` max shared memory, `989.4 TFLOP/s` dense FP16/BF16 Tensor Core peak).
+
+<script defer src="{{ '/assets/js/flash-attention-figs.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
