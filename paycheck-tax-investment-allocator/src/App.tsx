@@ -51,12 +51,13 @@ const DEFAULT_INPUTS: UserFinancialInputs = {
   employerMatchPercent: 50,
   employerMatchCapPercent: 6,
 
-  // Annual Bonus
+  // Annual Bonus & Post-Bonus Pay Increase
   annualBonusPercent: 15,
   annualBonusIsPercent: true,
   annualBonusAmount: 0,
   includeBonusIn401k: true,
   bonusPayPeriodNumber: 4,
+  expectedYearlyPayIncreasePercent: 3,
 
   dissectTaxesInSankey: false,
   taxYear: 2027,
@@ -88,7 +89,8 @@ function sanitizePaycheckInputs(raw: unknown): UserFinancialInputs {
     employerMatchCapPercent: [0, 100],
     annualBonusPercent: [0, 500],
     annualBonusAmount: [0, 10000000],
-    bonusPayPeriodNumber: [1, 52],
+    bonusPayPeriodNumber: [1, 26],
+    expectedYearlyPayIncreasePercent: [0, 100],
     taxYear: [2020, 2035],
   };
   for (const key of Object.keys(DEFAULT_INPUTS)) {

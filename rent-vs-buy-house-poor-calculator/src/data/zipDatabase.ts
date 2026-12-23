@@ -6,6 +6,10 @@ export interface RedfinZipRecord {
   ppsf: number;
   medianPrice: number;
   date: string;
+  yoy?: number;        // Median sale price YoY %
+  dom?: number;        // Median days on market
+  saleToList?: number; // Average sale-to-list ratio %
+  mos?: number;        // Months of supply
 }
 
 const REDFIN_ZIP_DATA = redfinRawData as Record<string, RedfinZipRecord>;
@@ -21,6 +25,10 @@ export interface ZipRegionData {
   medianPrice?: number;    // Official Redfin Median Sale Price
   isRedfinData?: boolean;
   marketDate?: string;
+  priceYoyPercent?: number;
+  medianDaysOnMarket?: number;
+  saleToListRatio?: number;
+  monthsOfSupply?: number;
 }
 
 // Default State Tax Rates fallback
@@ -63,6 +71,10 @@ export function lookupZipCode(zip: string, fallbackState: string = 'CA'): ZipReg
       medianPrice: rf.medianPrice,
       isRedfinData: true,
       marketDate: rf.date,
+      priceYoyPercent: rf.yoy,
+      medianDaysOnMarket: rf.dom,
+      saleToListRatio: rf.saleToList,
+      monthsOfSupply: rf.mos,
     };
   }
 

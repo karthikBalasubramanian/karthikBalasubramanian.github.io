@@ -1,98 +1,121 @@
-import https from 'https';
-import zlib from 'zlib';
-import readline from 'readline';
 import fs from 'fs';
 import path from 'path';
+import readline from 'readline';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
+import { parseCsvLine, parseNum } from './csvUtils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const REDFIN_URL = 'https://redfin-public-data.s3.us-west-2.amazonaws.com/redfin_market_tracker/zip_code_market_tracker.tsv000.gz';
 const OUTPUT_FILE = path.join(__dirname, '../src/data/redfinZipData.json');
+const inputPath = process.argv[2];
 
-console.log('🚀 Downloading and processing official Redfin Housing Market Tracker dataset...');
-console.log(`Source URL: ${REDFIN_URL}`);
+if (!inputPath) {
+  console.error('Usage: node scripts/update-redfin-data.js <path-to-redfin-zips.csv[.gz]>');
+  console.error('Download the Housing Market (Zip Code) CSV from https://www.redfin.com/news/data-center/');
+  process.exit(1);
+}
 
-const zipMap = {};
+const resolvedInput = path.resolve(process.cwd(), inputPath);
+if (!fs.existsSync(resolvedInput)) {
+  console.error(`❌ Input file not found: ${resolvedInput}`);
+  process.exit(1);
+}
 
-https.get(REDFIN_URL, (res) => {
-  if (res.statusCode !== 200) {
-    console.error(`❌ Failed to fetch Redfin dataset. HTTP Status: ${res.statusCode}`);
-    process.exit(1);
+// Extract city/metro and 2-letter state from Redfin METRO string e.g. "San Jose, CA metro area"
+function parseMetro(metroStr) {
+  if (!metroStr || metroStr === 'NA') return { city: '', state: '' };
+  const cleaned = metroStr.replace(/\s+metro area$/i, '').trim();
+  const match = cleaned.match(/^(.+?),\s*([A-Z]{2})(?:-[A-Z]{2})*$/);
+  if (match) {
+    return { city: match[1].trim(), state: match[2].trim() };
+  }
+  return { city: cleaned, state: '' };
+}
+
+// Load existing data as baseline so ZIPs missing from a partial export aren't lost
+let zipMap = {};
+if (fs.existsSync(OUTPUT_FILE)) {
+  try {
+    zipMap = JSON.parse(fs.readFileSync(OUTPUT_FILE, 'utf8'));
+    console.log(`📂 Loaded ${Object.keys(zipMap).length} existing ZIP records as baseline.`);
+  } catch {
+    zipMap = {};
+  }
+}
+
+console.log(`🚀 Processing Redfin ZIP dataset: ${resolvedInput}`);
+
+const rawStream = fs.createReadStream(resolvedInput);
+const inputStream = resolvedInput.endsWith('.gz') ? rawStream.pipe(zlib.createGunzip()) : rawStream;
+const rl = readline.createInterface({ input: inputStream, crlfDelay: Infinity });
+
+let headerMap = {};
+let lineCount = 0;
+let updatedCount = 0;
+
+rl.on('line', (line) => {
+  if (!line) return;
+  lineCount++;
+  const isTsv = lineCount === 1 && line.includes('\t');
+  const parts = isTsv
+    ? line.split('\t').map((p) => p.replace(/^"|"$/g, '').trim())
+    : parseCsvLine(line);
+
+  if (lineCount === 1) {
+    parts.forEach((col, idx) => {
+      headerMap[col.toUpperCase()] = idx;
+    });
+    return;
   }
 
-  const gunzip = zlib.createGunzip();
-  const rl = readline.createInterface({ input: res.pipe(gunzip) });
+  const regionType = parts[headerMap['REGION TYPE']] || '';
+  if (regionType && regionType.toLowerCase() !== 'zip') return;
 
-  let headerMap = {};
-  let lineCount = 0;
+  const rawZip = (parts[headerMap['REGION NAME']] || '').replace(/^Zip Code:\s*/i, '').trim();
+  if (!/^\d{5}$/.test(rawZip)) return;
 
-  rl.on('line', (line) => {
-    lineCount++;
-    if (lineCount % 1000000 === 0) {
-      console.log(`...processed ${(lineCount / 1000000).toFixed(1)}M lines, found ${Object.keys(zipMap).length} ZIP codes so far.`);
-    }
+  const periodEnd = parts[headerMap['PERIOD END']] || parts[headerMap['PERIOD BEGIN']] || '';
+  if (!periodEnd) return;
 
-    const parts = line.split('\t').map(p => p.replace(/^"|"$/g, '').trim());
+  const ppsf = parseNum(parts[headerMap['MEDIAN SALE PRICE PER SQ.FT. ($)']]);
+  const medianPrice = parseNum(parts[headerMap['MEDIAN SALE PRICE NSA ($)']]);
+  if ((!ppsf || ppsf <= 0) && (!medianPrice || medianPrice <= 0)) return;
 
-    if (lineCount === 1) {
-      parts.forEach((colName, index) => {
-        headerMap[colName] = index;
-      });
-      return;
-    }
+  const existing = zipMap[rawZip];
+  if (existing && existing.date && periodEnd < existing.date) {
+    return; // Keep newer record
+  }
 
-    const propType = parts[headerMap['PROPERTY_TYPE']];
-    const region = parts[headerMap['REGION']];
-    const periodBegin = parts[headerMap['PERIOD_BEGIN']];
+  const yoy = parseNum(parts[headerMap['MEDIAN SALE PRICE NSA YOY (%)']]);
+  const dom = parseNum(parts[headerMap['MEDIAN DAYS ON MARKET (DAYS)']]);
+  const saleToList = parseNum(parts[headerMap['AVERAGE SALE TO LIST RATIO (%)']]);
+  const mos = parseNum(parts[headerMap['MONTHS OF SUPPLY']]);
+  const metroInfo = parseMetro(parts[headerMap['METRO']] || '');
 
-    if (!region || !region.startsWith('Zip Code: ')) return;
-    if (propType !== 'All Residential' && propType !== 'Single Family Residential') return;
+  const record = {
+    city: (existing && existing.city) ? existing.city : metroInfo.city,
+    state: (existing && existing.state) ? existing.state : metroInfo.state,
+    ppsf: ppsf && ppsf > 0 ? Math.round(ppsf) : (existing?.ppsf || 0),
+    medianPrice: medianPrice && medianPrice > 0 ? Math.round(medianPrice) : (existing?.medianPrice || 0),
+    date: periodEnd,
+  };
 
-    const zipCode = region.replace('Zip Code: ', '').trim();
-    if (!/^\d{5}$/.test(zipCode)) return;
+  if (yoy !== null) record.yoy = Math.round(yoy * 10) / 10;
+  if (dom !== null) record.dom = Math.round(dom);
+  if (saleToList !== null) record.saleToList = Math.round(saleToList * 10) / 10;
+  if (mos !== null) record.mos = Math.round(mos * 10) / 10;
 
-    const rawPpsf = parseFloat(parts[headerMap['MEDIAN_PPSF']]);
-    const rawPrice = parseFloat(parts[headerMap['MEDIAN_SALE_PRICE']]);
+  zipMap[rawZip] = record;
+  updatedCount++;
+});
 
-    if (isNaN(rawPpsf) || rawPpsf <= 0) return;
-
-    const city = parts[headerMap['CITY']] || '';
-    const state = parts[headerMap['STATE_CODE']] || '';
-
-    // If ZIP isn't added yet OR this record has a more recent period_begin date
-    if (!zipMap[zipCode] || periodBegin > zipMap[zipCode].date) {
-      zipMap[zipCode] = {
-        date: periodBegin,
-        city,
-        state,
-        ppsf: Math.round(rawPpsf),
-        medianPrice: isNaN(rawPrice) ? 0 : Math.round(rawPrice),
-      };
-    }
-  });
-
-  rl.on('close', () => {
-    console.log(`✅ Processing finished! Extracted latest market snapshot for ${Object.keys(zipMap).length} ZIP codes.`);
-
-    const finalData = {};
-    for (const [zip, data] of Object.entries(zipMap)) {
-      finalData[zip] = {
-        city: data.city,
-        state: data.state,
-        ppsf: data.ppsf,
-        medianPrice: data.medianPrice,
-        date: data.date,
-      };
-    }
-
-    fs.writeFileSync(OUTPUT_FILE, JSON.stringify(finalData), 'utf8');
-    const stats = fs.statSync(OUTPUT_FILE);
-    console.log(`🎉 Saved Redfin dataset to: ${OUTPUT_FILE}`);
-    console.log(`📦 Output File Size: ${(stats.size / 1024).toFixed(1)} KB`);
-  });
-}).on('error', (err) => {
-  console.error('❌ Error downloading Redfin data:', err.message);
-  process.exit(1);
+rl.on('close', () => {
+  fs.writeFileSync(OUTPUT_FILE, JSON.stringify(zipMap), 'utf8');
+  const stats = fs.statSync(OUTPUT_FILE);
+  const dates = Object.values(zipMap).map((x) => x.date).filter(Boolean).sort();
+  console.log(`✅ Processed ${lineCount.toLocaleString()} lines (${updatedCount.toLocaleString()} ZIP updates applied).`);
+  console.log(`📊 Total ZIPs: ${Object.keys(zipMap).length.toLocaleString()} | Latest Date: ${dates[dates.length - 1]}`);
+  console.log(`📦 Saved ${OUTPUT_FILE} (${(stats.size / 1024).toFixed(1)} KB)`);
 });

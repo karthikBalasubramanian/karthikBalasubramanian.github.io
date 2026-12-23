@@ -1,6 +1,6 @@
 import React from 'react';
 import { UserFinancialInputs, TaxBreakdownResult } from '../types';
-import { Home, ArrowRight, Sparkles, ShieldAlert } from 'lucide-react';
+import { Home, ArrowRight, Sparkles } from 'lucide-react';
 
 interface Step2RentVsBuyCTAProps {
   inputs: UserFinancialInputs;
@@ -33,11 +33,11 @@ export const Step2RentVsBuyCTA: React.FC<Step2RentVsBuyCTAProps> = ({ inputs, ta
             </div>
 
             <h3 className="text-lg font-extrabold text-white">
-              Now evaluate how much major assets (Homes, 2nd Homes, Cars, Yachts) fit your lifestyle budget!
+              Now evaluate Primary Home, Rentvesting (Buy Outside City), or a Big Purchase against your budget!
             </h3>
 
             <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-              You have <strong className="text-emerald-400 font-mono">{fmt(monthlyNet)}/month</strong> in net take-home cash. Stress-test your purchasing power and optimize lifestyle spend with our <strong className="text-rose-300">Big Purchase Affordability & Lifestyle Planner</strong>!
+              You have <strong className="text-emerald-400 font-mono">{fmt(monthlyNet)}/month</strong> in net take-home cash. Stress-test buying locally, renting while buying outside your city, or financing a major goal with our <strong className="text-rose-300">Big Purchase Affordability &amp; Lifestyle Planner</strong>!
             </p>
           </div>
         </div>

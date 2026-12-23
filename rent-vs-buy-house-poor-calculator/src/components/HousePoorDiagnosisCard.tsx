@@ -1,20 +1,21 @@
 import React from 'react';
-import type { UserHousingInputs } from '../types';
-import { analyzeHousePoorStatus, calculateMortgagePiti } from '../utils/calculator';
+import type { UserHousingInputs, HousePoorAnalysis } from '../types';
+import { calculateMortgagePiti } from '../utils/calculator';
+import { fmtCurrency as fmt } from '../utils/formatters';
 import { AlertTriangle, ShieldCheck, ShieldAlert, ExternalLink, Zap } from 'lucide-react';
 
 interface HousePoorDiagnosisCardProps {
   inputs: UserHousingInputs;
+  analysis: HousePoorAnalysis;
   onChange: (updated: Partial<UserHousingInputs>) => void;
 }
 
-export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ inputs, onChange }) => {
-  const analysis = analyzeHousePoorStatus(inputs);
+export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ inputs, analysis, onChange }) => {
+  const mode = inputs.assetType || 'primary_home';
   const mortgage = calculateMortgagePiti(inputs);
+  const rv = analysis.rentvest;
+  const bp = analysis.bigPurchase;
   const bufferTarget = inputs.rainyDayBufferTarget ?? 500;
-
-  const fmt = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl text-slate-100 space-y-6">
@@ -100,16 +101,18 @@ export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ 
             </div>
           </div>
 
-          {/* Live Redfin / MLS Deep Link Button */}
-          <a
-            href={analysis.mlsSearchUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-rose-600 to-indigo-600 hover:from-rose-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg transition-all shrink-0 font-sans border border-rose-400/30"
-          >
-            <span>Search MLS Listings in {inputs.zipCode || '95113'}</span>
-            <ExternalLink className="w-4 h-4" />
-          </a>
+          {/* Live Redfin / MLS Deep Link Button (Primary Home & Rentvest Only) */}
+          {mode !== 'big_purchase' && (
+            <a
+              href={analysis.mlsSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-rose-600 to-indigo-600 hover:from-rose-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg transition-all shrink-0 font-sans border border-rose-400/30"
+            >
+              <span>Search MLS Listings in {mode === 'rentvest' ? (inputs.rentvestZipCode || '78704') : (inputs.zipCode || '95113')}</span>
+              <ExternalLink className="w-4 h-4" />
+            </a>
+          )}
         </div>
       </div>
 
@@ -125,9 +128,15 @@ export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ 
           <span className="text-[10px] text-slate-400 block">Liquid cash in hand per month</span>
         </div>
 
-        {/* Total Monthly PITI Housing Cost */}
+        {/* Total Monthly Obligation Cost */}
         <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-1">
-          <span className="text-slate-400 uppercase font-bold text-[10px] block">Buying Housing PITI Cost</span>
+          <span className="text-slate-400 uppercase font-bold text-[10px] block">
+            {mode === 'rentvest'
+              ? 'Local Rent + Net Property Carry'
+              : mode === 'big_purchase'
+              ? 'Housing + Big Purchase Total'
+              : 'Buying Housing PITI Cost'}
+          </span>
           <div className="text-xl font-extrabold font-mono text-rose-400">
             {fmt(analysis.monthlyBuyHousingCost)} <span className="text-xs text-slate-400 font-normal">/mo</span>
           </div>
@@ -136,102 +145,204 @@ export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ 
           </span>
         </div>
 
-        {/* Leftover Cash Buffer (Buy) */}
+        {/* Leftover Cash Buffer */}
         <div
           className={`border rounded-xl p-4 space-y-1 ${
-            analysis.leftoverCashBufferBuy < 500
+            analysis.leftoverCashBufferBuy < bufferTarget
               ? 'bg-rose-950/30 border-rose-800/80 text-rose-300'
-              : analysis.leftoverCashBufferBuy < 1500
+              : analysis.leftoverCashBufferBuy < bufferTarget * 2
               ? 'bg-amber-950/30 border-amber-800/80 text-amber-300'
               : 'bg-emerald-950/30 border-emerald-800/80 text-emerald-300'
           }`}
         >
-          <span className="uppercase font-bold text-[10px] block text-slate-400">Leftover Cash Buffer (Buy)</span>
+          <span className="uppercase font-bold text-[10px] block text-slate-400">
+            {mode === 'rentvest'
+              ? 'Leftover Buffer (Rentvesting)'
+              : mode === 'big_purchase'
+              ? 'Leftover Buffer (After Purchase)'
+              : 'Leftover Cash Buffer (Buy)'}
+          </span>
           <div className="text-xl font-extrabold font-mono">
             {fmt(analysis.leftoverCashBufferBuy)} <span className="text-xs font-normal text-slate-400">/mo</span>
           </div>
           <span className="text-[10px] block">
-            {analysis.leftoverCashBufferBuy < 500
-              ? '🚨 DANGER: Less than $500 buffer!'
+            {analysis.leftoverCashBufferBuy < bufferTarget
+              ? `🚨 Below your $${bufferTarget}/mo target!`
               : '✓ Safe emergency cash buffer'}
           </span>
         </div>
 
-        {/* Monthly Rent Comparison */}
+        {/* 4th Metric: Mode-specific comparison */}
         <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-1">
-          <span className="text-slate-400 uppercase font-bold text-[10px] block">Renting Monthly Cost</span>
-          <div className="text-xl font-extrabold font-mono text-amber-300">
-            {fmt(analysis.monthlyRentHousingCost)} <span className="text-xs text-slate-400 font-normal">/mo</span>
-          </div>
-          <span className="text-[10px] text-slate-300 font-semibold block">
-            {analysis.monthlyRentSavings > 0
-              ? `Renting saves +${fmt(analysis.monthlyRentSavings)}/mo in cash flow!`
-              : 'Buying is cheaper than rent!'}
-          </span>
+          {mode === 'rentvest' && rv ? (
+            <>
+              <span className="text-slate-400 uppercase font-bold text-[10px] block">Out-of-Area Net Cashflow</span>
+              <div className={`text-xl font-extrabold font-mono ${rv.netMonthlyPropertyCarry <= 0 ? 'text-emerald-400' : 'text-amber-300'}`}>
+                {rv.netMonthlyPropertyCarry <= 0 ? `+${fmt(-rv.netMonthlyPropertyCarry)}` : `-${fmt(rv.netMonthlyPropertyCarry)}`}
+                <span className="text-xs text-slate-400 font-normal">/mo</span>
+              </div>
+              <span className="text-[10px] text-slate-300 font-semibold block">
+                {rv.netMonthlyPropertyCarry <= 0
+                  ? '✓ Rental income covers full PITI!'
+                  : 'Monthly top-up on top of local rent'}
+              </span>
+            </>
+          ) : mode === 'big_purchase' && bp ? (
+            <>
+              <span className="text-slate-400 uppercase font-bold text-[10px] block">Net Purchase Impact</span>
+              <div className="text-xl font-extrabold font-mono text-amber-300">
+                {fmt(bp.netMonthlyPurchaseCost)} <span className="text-xs text-slate-400 font-normal">/mo</span>
+              </div>
+              <span className="text-[10px] text-slate-300 font-semibold block">
+                {bp.isCashPurchase
+                  ? `All-cash (~${bp.monthsToSaveUpfrontCash} mos to save)`
+                  : `Added on top of ${fmt(inputs.currentRent)}/mo housing`}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-slate-400 uppercase font-bold text-[10px] block">Renting Monthly Cost</span>
+              <div className="text-xl font-extrabold font-mono text-amber-300">
+                {fmt(analysis.monthlyRentHousingCost)} <span className="text-xs text-slate-400 font-normal">/mo</span>
+              </div>
+              <span className="text-[10px] text-slate-300 font-semibold block">
+                {analysis.monthlyRentSavings > 0
+                  ? `Renting saves +${fmt(analysis.monthlyRentSavings)}/mo in cash flow!`
+                  : 'Buying is cheaper than rent!'}
+              </span>
+            </>
+          )}
         </div>
 
       </div>
 
-      {/* PITI Detailed Breakdown */}
-      <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
-        <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
-          <span>PITI Mortgage & Housing Expense Breakdown (${fmt(analysis.monthlyBuyHousingCost)}/mo)</span>
-          <span className="font-mono text-slate-400 text-[11px] font-normal">
-            Target Price: {fmt(inputs.targetHomePrice || 850000)}
-          </span>
-        </h4>
+      {/* Mode-Specific Cost Breakdown */}
+      {mode === 'rentvest' && rv ? (
+        <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between flex-wrap gap-2">
+            <span>Rentvesting Monthly Cashflow Breakdown (Out-of-Area PITI: {fmt(rv.totalPropertyPiti)}/mo vs Effective Rent: {fmt(rv.effectiveMonthlyRent)}/mo)</span>
+            <span className="font-mono text-slate-400 text-[11px] font-normal">
+              Property Price: {fmt(rv.propertyPrice)}
+            </span>
+          </h4>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 font-mono text-xs text-center">
-          
-          <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
-            <span className="text-[10px] text-slate-400 font-sans block">Principal & Interest</span>
-            <span className="font-bold text-slate-200">{fmt(mortgage.monthlyPrincipalAndInterest)}</span>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 font-mono text-xs text-center">
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Local City Rent</span>
+              <span className="font-bold text-amber-300">-{fmt(inputs.currentRent)}</span>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Property P&amp;I</span>
+              <span className="font-bold text-slate-200">-{fmt(rv.monthlyPrincipalAndInterest)}</span>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Tax + Ins + Maint</span>
+              <span className="font-bold text-rose-300">-{fmt(rv.monthlyPropertyTax + rv.monthlyInsurance + rv.monthlyMaintenance + rv.monthlyHoa + rv.monthlyPmi)}</span>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Gross Rent Income</span>
+              <span className="font-bold text-emerald-400">+{fmt(rv.grossMonthlyRent)}</span>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">PM + Vacancy</span>
+              <span className="font-bold text-purple-300">-{fmt(rv.propertyMgmtMonthly + rv.vacancyLossMonthly)}</span>
+            </div>
+            <div className="bg-slate-900 border border-indigo-700/60 p-2.5 rounded-lg">
+              <span className="text-[10px] text-indigo-300 font-sans block font-bold">Total Net Housing</span>
+              <span className="font-bold text-white">{fmt(rv.combinedMonthlyHousingCost)}</span>
+            </div>
           </div>
-
-          <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
-            <span className="text-[10px] text-slate-400 font-sans block">Property Tax</span>
-            <span className="font-bold text-rose-300">{fmt(mortgage.monthlyPropertyTax)}</span>
-            <span className="text-[9px] text-slate-500 font-sans block">Escrow Paid</span>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
-            <span className="text-[10px] text-slate-400 font-sans block">Home Insurance</span>
-            <span className="font-bold text-cyan-300">{fmt(mortgage.monthlyInsurance)}</span>
-            <span className="text-[9px] text-slate-500 font-sans block">Escrow Paid</span>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
-            <span className="text-[10px] text-slate-400 font-sans block">PMI</span>
-            <span className="font-bold text-purple-300">{fmt(mortgage.monthlyPmi)}</span>
-            <span className="text-[9px] text-slate-500 font-sans block">{mortgage.monthlyPmi > 0 ? 'Escrow Paid' : 'None ($0)'}</span>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
-            <span className="text-[10px] text-slate-400 font-sans block">HOA Fee</span>
-            <span className="font-bold text-amber-300">{fmt(mortgage.monthlyHoa)}</span>
-            <span className="text-[9px] text-slate-500 font-sans block">Direct Pay</span>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
-            <span className="text-[10px] text-slate-400 font-sans block">Maintenance (1%)</span>
-            <span className="font-bold text-teal-300">{fmt(mortgage.monthlyMaintenance)}</span>
-            <span className="text-[9px] text-slate-500 font-sans block">Out-of-Pocket</span>
-          </div>
-
         </div>
+      ) : mode === 'big_purchase' && bp ? (
+        <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between flex-wrap gap-2">
+            <span>"{bp.purchaseName}" Monthly Cost Breakdown</span>
+            <span className="font-mono text-slate-400 text-[11px] font-normal">
+              Price: {fmt(bp.purchasePrice)} • Upfront Cash: {fmt(bp.downPaymentAmount)}
+            </span>
+          </h4>
 
-        {/* Escrow vs Out-of-Pocket Maintenance Reserve Note */}
-        <div className="bg-slate-900/60 p-2.5 rounded-lg border border-slate-800 text-[11px] text-slate-400 flex items-center justify-between flex-wrap gap-2 font-sans">
-          <span>
-            🏛️ <strong>Escrow Account Notice:</strong> Escrow automatically collects <strong>Property Taxes</strong> ({fmt(mortgage.monthlyPropertyTax)}/mo) and <strong>Home Insurance</strong> ({fmt(mortgage.monthlyInsurance)}/mo).
-          </span>
-          <span className="text-teal-300">
-            🛠️ <strong>Maintenance Fund ({fmt(mortgage.monthlyMaintenance)}/mo):</strong> Saved out-of-pocket (NOT in Escrow) for roof/HVAC repairs.
-          </span>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 font-mono text-xs text-center">
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Baseline Housing</span>
+              <span className="font-bold text-amber-300">{fmt(inputs.currentRent)}</span>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Monthly Loan Payment</span>
+              <span className="font-bold text-rose-300">{fmt(bp.monthlyLoanPayment)}</span>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Monthly Upkeep</span>
+              <span className="font-bold text-teal-300">{fmt(bp.monthlyUpkeep)}</span>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Income / Savings Offset</span>
+              <span className="font-bold text-emerald-400">-{fmt(bp.monthlyIncomeOffset)}</span>
+            </div>
+            <div className="bg-slate-900 border border-indigo-700/60 p-2.5 rounded-lg">
+              <span className="text-[10px] text-indigo-300 font-sans block font-bold">Combined Monthly</span>
+              <span className="font-bold text-white">{fmt(bp.combinedMonthlyHousingAndPurchase)}</span>
+            </div>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+            <span>PITI Mortgage & Housing Expense Breakdown ({fmt(analysis.monthlyBuyHousingCost)}/mo)</span>
+            <span className="font-mono text-slate-400 text-[11px] font-normal">
+              Target Price: {fmt(inputs.targetHomePrice || 850000)}
+            </span>
+          </h4>
 
-      {/* Safe Max Home Purchase Price Recommendation */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 font-mono text-xs text-center">
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Principal & Interest</span>
+              <span className="font-bold text-slate-200">{fmt(mortgage.monthlyPrincipalAndInterest)}</span>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Property Tax</span>
+              <span className="font-bold text-rose-300">{fmt(mortgage.monthlyPropertyTax)}</span>
+              <span className="text-[9px] text-slate-500 font-sans block">Escrow Paid</span>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Home Insurance</span>
+              <span className="font-bold text-cyan-300">{fmt(mortgage.monthlyInsurance)}</span>
+              <span className="text-[9px] text-slate-500 font-sans block">Escrow Paid</span>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">PMI</span>
+              <span className="font-bold text-purple-300">{fmt(mortgage.monthlyPmi)}</span>
+              <span className="text-[9px] text-slate-500 font-sans block">{mortgage.monthlyPmi > 0 ? 'Escrow Paid' : 'None ($0)'}</span>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">HOA Fee</span>
+              <span className="font-bold text-amber-300">{fmt(mortgage.monthlyHoa)}</span>
+              <span className="text-[9px] text-slate-500 font-sans block">Direct Pay</span>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 p-2.5 rounded-lg">
+              <span className="text-[10px] text-slate-400 font-sans block">Maintenance (1%)</span>
+              <span className="font-bold text-teal-300">{fmt(mortgage.monthlyMaintenance)}</span>
+              <span className="text-[9px] text-slate-500 font-sans block">Out-of-Pocket</span>
+            </div>
+          </div>
+
+          <div className="bg-slate-900/60 p-2.5 rounded-lg border border-slate-800 text-[11px] text-slate-400 flex items-center justify-between flex-wrap gap-2 font-sans">
+            <span>
+              🏛️ <strong>Escrow Account Notice:</strong> Escrow automatically collects <strong>Property Taxes</strong> ({fmt(mortgage.monthlyPropertyTax)}/mo) and <strong>Home Insurance</strong> ({fmt(mortgage.monthlyInsurance)}/mo).
+            </span>
+            <span className="text-teal-300">
+              🛠️ <strong>Maintenance Fund ({fmt(mortgage.monthlyMaintenance)}/mo):</strong> Saved out-of-pocket (NOT in Escrow) for roof/HVAC repairs.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Safe Max Purchase Price Recommendation */}
       <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 border border-indigo-800/60 p-4 rounded-xl flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <div className="p-2 rounded-lg bg-indigo-500/20 text-indigo-300">
@@ -239,10 +350,16 @@ export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ 
           </div>
           <div>
             <span className="text-[10px] uppercase font-extrabold text-indigo-400 block tracking-wider">
-              Recommended Maximum Safe Home Purchase Price Today
+              {mode === 'rentvest'
+                ? 'Recommended Maximum Safe Out-of-Area Property Price'
+                : mode === 'big_purchase'
+                ? `Recommended Maximum Safe Price for "${bp?.purchaseName || 'Big Purchase'}"`
+                : 'Recommended Maximum Safe Home Purchase Price Today'}
             </span>
             <p className="text-xs text-slate-300">
-              The highest home price in ZIP {inputs.zipCode || '95113'} you can buy today while maintaining your {fmt(bufferTarget)}/mo rainy day buffer.
+              {mode === 'big_purchase'
+                ? `The highest price you can comfortably take on while keeping your ${fmt(inputs.currentRent)}/mo housing and ${fmt(bufferTarget)}/mo rainy day buffer.`
+                : `The highest property price in ZIP ${mode === 'rentvest' ? (inputs.rentvestZipCode || '78704') : (inputs.zipCode || '95113')} you can buy today while maintaining your ${fmt(bufferTarget)}/mo rainy day buffer.`}
             </p>
           </div>
         </div>
@@ -252,7 +369,7 @@ export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ 
             {fmt(analysis.maxSafeHomePrice)}
           </span>
           <span className="text-[10px] text-slate-400">
-            vs {fmt(inputs.targetHomePrice)} target price
+            vs {fmt(mode === 'rentvest' ? inputs.rentvestPropertyPrice : mode === 'big_purchase' ? inputs.bigPurchasePrice : inputs.targetHomePrice)} target price
           </span>
         </div>
       </div>

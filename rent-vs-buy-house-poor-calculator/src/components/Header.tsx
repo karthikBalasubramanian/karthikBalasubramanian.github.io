@@ -33,7 +33,7 @@ export const Header: React.FC<HeaderProps> = ({ onShare, onReset }) => {
                 </span>
               </h1>
               <p className="text-xs text-slate-400 font-medium">
-                Personal Wealth Operating System • Stress-tests Homes, 2nd Homes, Luxury Cars & Major Assets
+                Personal Wealth Operating System • Primary Home, Rentvesting (Buy Outside City) &amp; Big Purchase Stress-Test
               </p>
             </div>
           </div>

@@ -1,6 +1,11 @@
 import { UserFinancialInputs, TaxBreakdownResult, StateTaxInfo, SankeyNodeData, SankeyLinkData, PayPeriodDetail, PaycheckScheduleResult } from '../types';
 import { getTaxLimitsForYear, US_STATES } from '../data/taxRates';
 
+export const BIWEEKLY_PERIOD_MONTHS = [
+  'Jan', 'Jan', 'Feb', 'Feb', 'Mar', 'Mar', 'Apr', 'Apr', 'May', 'May', 'Jun', 'Jun',
+  'Jul', 'Jul', 'Aug', 'Aug', 'Sep', 'Sep', 'Oct', 'Oct', 'Nov', 'Nov', 'Dec', 'Dec', 'Dec', 'Dec',
+] as const;
+
 export function getPayPeriodsCount(frequency: string): number {
   switch (frequency) {
     case 'biweekly':
@@ -16,18 +21,72 @@ export function getPayPeriodsCount(frequency: string): number {
   }
 }
 
+function computeAnnualFederalTax(
+  taxableGrossAnnual: number,
+  filingStatus: UserFinancialInputs['filingStatus'],
+  taxLimits: ReturnType<typeof getTaxLimitsForYear>
+): number {
+  const stdDeduction = taxLimits.FEDERAL_STANDARD_DEDUCTION[filingStatus] || 15000;
+  const federalTaxableBase = Math.max(0, taxableGrossAnnual - stdDeduction);
+  const federalBrackets = taxLimits.FEDERAL_BRACKETS[filingStatus] || taxLimits.FEDERAL_BRACKETS.single;
+  let federalIncomeTaxAnnual = 0;
+
+  for (const b of federalBrackets) {
+    if (federalTaxableBase > b.min) {
+      const taxableInBracket = Math.min(federalTaxableBase, b.max) - b.min;
+      federalIncomeTaxAnnual += taxableInBracket * b.rate;
+    }
+  }
+  return federalIncomeTaxAnnual;
+}
+
+function computeAnnualStateTax(
+  taxableGrossAnnual: number,
+  filingStatus: UserFinancialInputs['filingStatus'],
+  stateInfo: StateTaxInfo
+): number {
+  if (!stateInfo.hasStateTax) return 0;
+  if (stateInfo.type === 'flat' && stateInfo.flatRate) {
+    return taxableGrossAnnual * stateInfo.flatRate;
+  }
+  if (stateInfo.brackets) {
+    const brackets = stateInfo.brackets[filingStatus === 'married' ? 'married' : 'single'] || stateInfo.brackets.single;
+    let stateTaxAnnual = 0;
+    for (const b of brackets) {
+      if (taxableGrossAnnual > b.min) {
+        const taxableInBracket = Math.min(taxableGrossAnnual, b.max) - b.min;
+        stateTaxAnnual += taxableInBracket * b.rate;
+      }
+    }
+    return stateTaxAnnual;
+  }
+  return 0;
+}
+
 export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxBreakdownResult {
   const taxLimits = getTaxLimitsForYear(inputs.taxYear || 2027);
   const payPeriods = getPayPeriodsCount(inputs.payFrequency);
 
-  // Normalize gross to Annual and Biweekly equivalent for consistent calculations
-  let grossAnnual = 0;
+  // Normalize initial (pre-raise) gross to Annual and Biweekly equivalent
+  let baseGrossAnnual = 0;
   if (inputs.payFrequency === 'annual') {
-    grossAnnual = inputs.grossSalary;
+    baseGrossAnnual = inputs.grossSalary;
   } else {
-    grossAnnual = inputs.grossSalary * payPeriods;
+    baseGrossAnnual = inputs.grossSalary * payPeriods;
   }
-  const grossBiweekly = grossAnnual / 26; // Always compute standard biweekly (26 per year)
+  const baseGrossBiweekly = baseGrossAnnual / 26;
+
+  // Post-bonus pay increase takes effect on the paycheck immediately after bonusPayPeriodNumber
+  const bonusPeriodNumber = Math.min(26, Math.max(1, inputs.bonusPayPeriodNumber || 4));
+  const raisePct = Math.max(0, inputs.expectedYearlyPayIncreasePercent ?? 0);
+  const hasRaise = raisePct > 0 && bonusPeriodNumber < 26;
+  const preRaisePeriods = hasRaise ? bonusPeriodNumber : 26;
+  const postRaisePeriods = hasRaise ? 26 - bonusPeriodNumber : 0;
+  const postRaiseGrossBiweekly = baseGrossBiweekly * (1 + raisePct / 100);
+
+  // Blended annual base salary across all 26 paychecks (pre-raise + post-raise)
+  const grossAnnual = preRaisePeriods * baseGrossBiweekly + postRaisePeriods * postRaiseGrossBiweekly;
+  const grossBiweekly = grossAnnual / 26; // Blended average biweekly equivalent
 
   // 1. Pre-Tax Deductions
   const rawPreTax401kBiweekly = inputs.traditional401kIsPercent
@@ -101,38 +160,12 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
   const ficaGrossAnnual = Math.max(0, grossAnnual - ficaDeductionsAnnual);
 
   // 2. Federal Income Tax Calculation
-  const stdDeduction = taxLimits.FEDERAL_STANDARD_DEDUCTION[inputs.filingStatus] || 15000;
-  const federalTaxableBase = Math.max(0, taxableGrossAnnual - stdDeduction);
-
-  const federalBrackets = taxLimits.FEDERAL_BRACKETS[inputs.filingStatus] || taxLimits.FEDERAL_BRACKETS.single;
-  let federalIncomeTaxAnnual = 0;
-
-  for (const b of federalBrackets) {
-    if (federalTaxableBase > b.min) {
-      const taxableInBracket = Math.min(federalTaxableBase, b.max) - b.min;
-      federalIncomeTaxAnnual += taxableInBracket * b.rate;
-    }
-  }
-  const federalTaxAnnual = federalIncomeTaxAnnual;
+  const federalTaxAnnual = computeAnnualFederalTax(taxableGrossAnnual, inputs.filingStatus, taxLimits);
   const federalTaxBiweekly = federalTaxAnnual / 26;
 
   // 3. State Income Tax & SDI Calculation
   const stateInfo = US_STATES[inputs.state] || US_STATES['CA'];
-  let stateTaxAnnual = 0;
-
-  if (stateInfo.hasStateTax) {
-    if (stateInfo.type === 'flat' && stateInfo.flatRate) {
-      stateTaxAnnual = taxableGrossAnnual * stateInfo.flatRate;
-    } else if (stateInfo.brackets) {
-      const brackets = stateInfo.brackets[inputs.filingStatus === 'married' ? 'married' : 'single'] || stateInfo.brackets.single;
-      for (const b of brackets) {
-        if (taxableGrossAnnual > b.min) {
-          const taxableInBracket = Math.min(taxableGrossAnnual, b.max) - b.min;
-          stateTaxAnnual += taxableInBracket * b.rate;
-        }
-      }
-    }
-  }
+  const stateTaxAnnual = computeAnnualStateTax(taxableGrossAnnual, inputs.filingStatus, stateInfo);
   const stateTaxBiweekly = stateTaxAnnual / 26;
 
   // 4. Social Security Tax (6.2% up to $176,100 wage cap)
@@ -207,17 +240,17 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
   const netTakeHomeAfterPostTaxBiweekly = Math.max(0, netTakeHomePayBiweekly - postTaxContributionsBiweekly);
   const netTakeHomeAfterPostTaxAnnual = netTakeHomeAfterPostTaxBiweekly * 26;
 
-  // 8. Annual Bonus Calculations
+  // 8. Annual Bonus Calculations (computed on pre-raise base salary)
   const annualBonusIsPercent = inputs.annualBonusIsPercent ?? true;
   const annualBonusPercent = inputs.annualBonusPercent ?? 0;
   const grossAnnualBonus = annualBonusIsPercent
-    ? grossAnnual * (annualBonusPercent / 100)
+    ? baseGrossAnnual * (annualBonusPercent / 100)
     : (inputs.annualBonusAmount || 0);
   const grossTotalAnnualWithBonus = grossAnnual + grossAnnualBonus;
 
   const includeBonusIn401k = inputs.includeBonusIn401k ?? true;
-  const includeBonusInHsa = inputs.includeBonusInHsa ?? true;
-  const includeBonusInEspp = inputs.includeBonusInEspp ?? true;
+  const includeBonusInHsa = inputs.includeBonusInHsa ?? false;
+  const includeBonusInEspp = inputs.includeBonusInEspp ?? false;
 
   let bonus401kContribution = 0;
   let bonusHsaContribution = 0;
@@ -225,12 +258,15 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
   let bonusCompanyMatch = 0;
 
   if (grossAnnualBonus > 0) {
-    // Paycheck #4 in February receives the annual performance bonus.
-    // Prior to Paycheck #4, 3 regular paychecks have occurred.
-    const priorPaycheckCount = 3;
-    const prior401kContrib = rawPreTax401kBiweekly * priorPaycheckCount;
+    // Prior regular paychecks before the bonus paycheck (all at pre-raise salary)
+    const priorPaycheckCount = Math.max(0, bonusPeriodNumber - 1);
+    const preRaise401kPerCheck = inputs.traditional401kIsPercent
+      ? (baseGrossBiweekly * (inputs.traditional401k || 0)) / 100
+      : (inputs.traditional401k || 0);
+    const preRaiseEsppPerCheck = baseGrossBiweekly * (rawEsppPct / 100);
+    const prior401kContrib = preRaise401kPerCheck * priorPaycheckCount;
     const priorHsaContrib = rawHsaBiweekly * priorPaycheckCount;
-    const priorEsppContrib = esppContributionBiweekly * priorPaycheckCount;
+    const priorEsppContrib = preRaiseEsppPerCheck * priorPaycheckCount;
 
     // 1. Bonus 401(k) Contribution (capped by remaining annual IRS limit at Paycheck #4)
     if (includeBonusIn401k) {
@@ -476,7 +512,8 @@ export function generatePaycheckSchedule(
   taxResultWithoutSchedule: Omit<TaxBreakdownResult, 'schedule'>
 ): PaycheckScheduleResult {
   const taxLimits = getTaxLimitsForYear(inputs.taxYear || 2027);
-  const bonusPeriodNumber = inputs.bonusPayPeriodNumber || 4; // default Paycheck #4 (Feb)
+  const payPeriods = getPayPeriodsCount(inputs.payFrequency);
+  const bonusPeriodNumber = Math.min(26, Math.max(1, inputs.bonusPayPeriodNumber || 4));
   const stateInfo = US_STATES[inputs.state] || US_STATES['CA'];
   const age = inputs.age || 30;
   const catchup401k = age >= 60 && age <= 63 && taxLimits.TRADITIONAL_401K_SUPER_CATCHUP
@@ -485,8 +522,27 @@ export function generatePaycheckSchedule(
       ? taxLimits.TRADITIONAL_401K_CATCHUP
       : 0;
   const max401kAnnual = taxLimits.TRADITIONAL_401K_MAX + catchup401k;
-  const maxHsaStatutoryAnnual = inputs.hsaCoverage === 'family' ? taxLimits.HSA_FAMILY_MAX : taxLimits.HSA_SINGLE_MAX;
-  const maxEsppAnnualPayroll = 21250; // $21,250 annual payroll limit for 15% discount
+  const maxHsaStatutoryAnnual = inputs.hsaCoverage === 'family'
+    ? taxLimits.HSA_FAMILY_MAX + (age >= 55 ? taxLimits.HSA_CATCHUP : 0)
+    : taxLimits.HSA_SINGLE_MAX + (age >= 55 ? taxLimits.HSA_CATCHUP : 0);
+  const discountFrac = (inputs.esppDiscountPercent || 15) / 100;
+  const maxEsppAnnualPayroll = 25000 * (1 - discountFrac);
+
+  // Pre-raise vs post-raise biweekly salary
+  const baseGrossAnnual = inputs.payFrequency === 'annual'
+    ? inputs.grossSalary
+    : inputs.grossSalary * payPeriods;
+  const preRaiseGrossBiweekly = baseGrossAnnual / 26;
+  const raisePct = Math.max(0, inputs.expectedYearlyPayIncreasePercent ?? 0);
+  const hasRaise = raisePct > 0 && bonusPeriodNumber < 26;
+  const raiseStartPeriod = hasRaise ? bonusPeriodNumber + 1 : null;
+  const postRaiseGrossBiweekly = preRaiseGrossBiweekly * (1 + raisePct / 100);
+
+  const companyMatchPercent = inputs.employerMatchPercent ?? inputs.companyMatchPercent ?? 50;
+  const companyMatchUpToPercent = inputs.employerMatchCapPercent ?? inputs.companyMatchUpToPercent ?? 6;
+  const addMedicareThreshold = inputs.filingStatus === 'married'
+    ? taxLimits.ADDITIONAL_MEDICARE_THRESHOLD_MARRIED
+    : taxLimits.ADDITIONAL_MEDICARE_THRESHOLD_SINGLE;
 
   const periods: PayPeriodDetail[] = [];
 
@@ -495,28 +551,32 @@ export function generatePaycheckSchedule(
   let ytdHsaTotal = inputs.employerHsaAnnual || 0;
   let ytdEsppPayroll = 0;
   let ytdSocialSecurityWages = 0;
+  let ytdMatchComp = 0;
+  let ytdSdiWages = 0;
 
   let maxOutPayPeriod401k: number | null = null;
   let maxOutPayPeriodHsa: number | null = null;
   let maxOutPayPeriodSS: number | null = null;
 
-  const months = ['Jan', 'Jan', 'Feb', 'Feb', 'Mar', 'Mar', 'Apr', 'Apr', 'May', 'May', 'Jun', 'Jun', 'Jul', 'Jul', 'Aug', 'Aug', 'Sep', 'Sep', 'Oct', 'Oct', 'Nov', 'Nov', 'Dec', 'Dec', 'Dec', 'Dec'];
-
   for (let p = 1; p <= 26; p++) {
     const isBonusPeriod = (p === bonusPeriodNumber);
-    const grossSalary = taxResultWithoutSchedule.grossBiweekly;
+    const isPostRaisePeriod = hasRaise && (p > bonusPeriodNumber);
+    const isRaiseStartPeriod = hasRaise && (p === bonusPeriodNumber + 1);
+    const grossSalary = isPostRaisePeriod ? postRaiseGrossBiweekly : preRaiseGrossBiweekly;
     const grossBonus = isBonusPeriod ? taxResultWithoutSchedule.grossAnnualBonus : 0;
     const totalGross = grossSalary + grossBonus;
 
-    // 1. Employee 401(k) Deferral
+    // 1. Employee 401(k) Deferral (percentage elections scale automatically with raised salary)
     const remaining401kCap = Math.max(0, max401kAnnual - ytd401kEmployee);
     const desired401kSal = inputs.traditional401kIsPercent
-      ? grossSalary * (inputs.traditional401k / 100)
-      : inputs.traditional401k;
+      ? grossSalary * ((inputs.traditional401k || 0) / 100)
+      : (inputs.traditional401k || 0);
+    const period401kPct = grossSalary > 0 ? (desired401kSal / grossSalary) * 100 : 0;
     const desired401kBon = (isBonusPeriod && (inputs.includeBonusIn401k ?? true))
-      ? grossBonus * (taxResultWithoutSchedule.employee401kPercent / 100)
+      ? grossBonus * (period401kPct / 100)
       : 0;
     const employee401k = Math.min(desired401kSal + desired401kBon, remaining401kCap);
+    const salary401k = Math.min(desired401kSal, employee401k);
 
     if (ytd401kEmployee < max401kAnnual && (ytd401kEmployee + employee401k >= max401kAnnual)) {
       maxOutPayPeriod401k = p;
@@ -524,14 +584,29 @@ export function generatePaycheckSchedule(
     ytd401kEmployee += employee401k;
     const is401kCapHit = (ytd401kEmployee >= max401kAnnual);
 
-    // 2. Employer Match (Uses exact company match computed for paycheck)
-    const employerMatch = taxResultWithoutSchedule.companyMatchBiweekly + (isBonusPeriod ? taxResultWithoutSchedule.bonusCompanyMatch : 0);
+    // 2. Employer Match (scales with raised salary & respects IRS §401(a)(17) compensation cap)
+    const remainingMatchComp = Math.max(0, taxLimits.COMPENSATION_LIMIT_401K - ytdMatchComp);
+    const eligibleSalForMatch = Math.min(grossSalary, remainingMatchComp);
+    const eligibleBonForMatch = (isBonusPeriod && (inputs.includeBonusIn401k ?? true))
+      ? Math.min(grossBonus, Math.max(0, remainingMatchComp - eligibleSalForMatch))
+      : 0;
+    ytdMatchComp += grossSalary + grossBonus;
+
+    const actualSal401kPct = grossSalary > 0 ? (salary401k / grossSalary) * 100 : 0;
+    const salMatchPct = Math.min(actualSal401kPct, companyMatchUpToPercent);
+    const bonMatchPct = Math.min(period401kPct, companyMatchUpToPercent);
+    const employerMatch =
+      eligibleSalForMatch * (salMatchPct / 100) * (companyMatchPercent / 100) +
+      eligibleBonForMatch * (bonMatchPct / 100) * (companyMatchPercent / 100);
 
     // 3. HSA Contribution
     const remainingHsaCap = Math.max(0, maxHsaStatutoryAnnual - ytdHsaTotal);
     const desiredHsaSal = inputs.hsa || 0;
-    const desiredHsaBon = (isBonusPeriod && (inputs.includeBonusInHsa ?? false)) ? grossBonus * 0.05 : 0;
+    const desiredHsaBon = (isBonusPeriod && (inputs.includeBonusInHsa ?? false))
+      ? grossBonus * (grossSalary > 0 ? desiredHsaSal / grossSalary : 0)
+      : 0;
     const hsa = Math.min(desiredHsaSal + desiredHsaBon, remainingHsaCap);
+    const salaryHsa = Math.min(desiredHsaSal, hsa);
 
     if (ytdHsaTotal < maxHsaStatutoryAnnual && (ytdHsaTotal + hsa >= maxHsaStatutoryAnnual)) {
       maxOutPayPeriodHsa = p;
@@ -542,10 +617,12 @@ export function generatePaycheckSchedule(
     // 4. FSA & Pre-Tax bases
     const fsa = inputs.fsa || 0;
     const totalPreTax = employee401k + hsa + fsa;
+    const salaryPreTax = salary401k + salaryHsa + fsa;
     const taxableGross = Math.max(0, totalGross - totalPreTax); // Income Tax Base (Fed & State)
+    const salaryTaxableGross = Math.max(0, grossSalary - salaryPreTax);
     const ficaTaxableGross = Math.max(0, totalGross - hsa - fsa); // FICA & SDI Base (401k does NOT lower FICA)
 
-    // 5. Taxes for Pay Period (IRS FICA Rules)
+    // 5. Taxes for Pay Period (IRS Payroll Withholding & FICA Rules)
     const remainingSSCap = Math.max(0, taxLimits.SOCIAL_SECURITY_WAGE_CAP - ytdSocialSecurityWages);
     const ssSubject = Math.min(ficaTaxableGross, remainingSSCap);
     const socialSecurity = ssSubject * taxLimits.SOCIAL_SECURITY_RATE;
@@ -553,29 +630,40 @@ export function generatePaycheckSchedule(
     if (ytdSocialSecurityWages < taxLimits.SOCIAL_SECURITY_WAGE_CAP && (ytdSocialSecurityWages + ficaTaxableGross >= taxLimits.SOCIAL_SECURITY_WAGE_CAP)) {
       maxOutPayPeriodSS = p;
     }
+    const prevYtdFica = ytdSocialSecurityWages;
     ytdSocialSecurityWages += ficaTaxableGross;
     const isSocialSecurityCapHit = (ytdSocialSecurityWages >= taxLimits.SOCIAL_SECURITY_WAGE_CAP);
 
-    const medicare = ficaTaxableGross * taxLimits.MEDICARE_RATE;
-    let sdi = 0;
-    if (stateInfo.hasSDI) {
-      sdi = ficaTaxableGross * stateInfo.sdiRate;
+    let medicare = ficaTaxableGross * taxLimits.MEDICARE_RATE;
+    if (ytdSocialSecurityWages > addMedicareThreshold) {
+      const addMedWages = Math.max(0, ytdSocialSecurityWages - Math.max(prevYtdFica, addMedicareThreshold));
+      medicare += addMedWages * taxLimits.ADDITIONAL_MEDICARE_RATE;
     }
 
-    const fedSalaryTax = taxResultWithoutSchedule.federalTaxBiweekly;
+    let sdi = 0;
+    if (stateInfo.hasSDI) {
+      const sdiSubject = stateInfo.sdiMaxWage
+        ? Math.min(ficaTaxableGross, Math.max(0, stateInfo.sdiMaxWage - ytdSdiWages))
+        : ficaTaxableGross;
+      sdi = sdiSubject * stateInfo.sdiRate;
+      ytdSdiWages += ficaTaxableGross;
+    }
+
+    // Annualized payroll withholding on regular salary (adjusts automatically for mid-year raise & 401k/HSA cap-outs)
+    const fedSalaryTax = computeAnnualFederalTax(salaryTaxableGross * 26, inputs.filingStatus, taxLimits) / 26;
     const fedBonusTax = isBonusPeriod ? taxResultWithoutSchedule.bonusFederalTax : 0;
     const federalTax = fedSalaryTax + fedBonusTax;
 
-    const stateSalaryTax = taxResultWithoutSchedule.stateTaxBiweekly;
+    const stateSalaryTax = computeAnnualStateTax(salaryTaxableGross * 26, inputs.filingStatus, stateInfo) / 26;
     const stateBonusTax = isBonusPeriod ? taxResultWithoutSchedule.bonusStateTax : 0;
     const stateTax = stateSalaryTax + stateBonusTax;
 
     const totalTaxes = federalTax + stateTax + socialSecurity + medicare + sdi;
 
-    // 6. ESPP Contribution
+    // 6. ESPP Contribution (scales automatically with raised salary)
     const remainingEsppCap = Math.max(0, maxEsppAnnualPayroll - ytdEsppPayroll);
-    const desiredEsppSal = grossSalary * (inputs.esppPercent / 100);
-    const desiredEsppBon = (isBonusPeriod && (inputs.includeBonusInEspp ?? false)) ? grossBonus * (inputs.esppPercent / 100) : 0;
+    const desiredEsppSal = grossSalary * ((inputs.esppPercent || 0) / 100);
+    const desiredEsppBon = (isBonusPeriod && (inputs.includeBonusInEspp ?? false)) ? grossBonus * ((inputs.esppPercent || 0) / 100) : 0;
     const esppContribution = Math.min(desiredEsppSal + desiredEsppBon, remainingEsppCap);
     ytdEsppPayroll += esppContribution;
     const isEsppCapHit = (ytdEsppPayroll >= maxEsppAnnualPayroll);
@@ -591,13 +679,15 @@ export function generatePaycheckSchedule(
 
     ytdGross += totalGross;
 
-    const monthLabel = months[p - 1] || 'Dec';
+    const monthLabel = BIWEEKLY_PERIOD_MONTHS[p - 1] || 'Dec';
     const label = `Paycheck #${p} (${monthLabel})${isBonusPeriod ? ' [BONUS]' : ''}`;
 
     periods.push({
       periodNumber: p,
       label,
       isBonusPeriod,
+      isPostRaisePeriod,
+      isRaiseStartPeriod,
       grossSalary,
       grossBonus,
       totalGross,
@@ -633,21 +723,39 @@ export function generatePaycheckSchedule(
   }
 
   const regularNonBonusPeriods = periods.filter(p => !p.isBonusPeriod);
-  const earlyNonBonus = regularNonBonusPeriods.filter(p => !p.is401kCapHit && !p.isHsaCapHit);
+  const earlyPreRaise = regularNonBonusPeriods.filter(p => !p.isPostRaisePeriod && !p.is401kCapHit && !p.isHsaCapHit);
+  const postRaisePreCap = regularNonBonusPeriods.filter(p => p.isPostRaisePeriod && !p.is401kCapHit && !p.isHsaCapHit);
+  const earlyAny = regularNonBonusPeriods.filter(p => !p.is401kCapHit && !p.isHsaCapHit);
   const lateNonBonus = regularNonBonusPeriods.filter(p => p.is401kCapHit || p.isHsaCapHit);
 
-  const earlyPhaseNetBiweekly = earlyNonBonus.length > 0
-    ? earlyNonBonus.reduce((sum, p) => sum + p.netTakeHomePay, 0) / earlyNonBonus.length
+  const earlyBase = earlyPreRaise.length > 0 ? earlyPreRaise : earlyAny;
+  const earlyPhaseNetBiweekly = earlyBase.length > 0
+    ? earlyBase.reduce((sum, p) => sum + p.netTakeHomePay, 0) / earlyBase.length
     : taxResultWithoutSchedule.netTakeHomePayBiweekly;
+
+  const postRaisePhaseNetBiweekly = hasRaise && postRaisePreCap.length > 0
+    ? postRaisePreCap.reduce((sum, p) => sum + p.netTakeHomePay, 0) / postRaisePreCap.length
+    : null;
 
   const latePhaseNetBiweekly = lateNonBonus.length > 0
     ? lateNonBonus.reduce((sum, p) => sum + p.netTakeHomePay, 0) / lateNonBonus.length
-    : earlyPhaseNetBiweekly;
+    : (postRaisePhaseNetBiweekly ?? earlyPhaseNetBiweekly);
+
+  const totalNetTakeHomeAnnual = periods.reduce((sum, p) => sum + p.netTakeHomePay, 0);
+  const totalGrossAnnual = periods.reduce((sum, p) => sum + p.totalGross, 0);
+  const annualRaiseGain = hasRaise ? (26 - bonusPeriodNumber) * (postRaiseGrossBiweekly - preRaiseGrossBiweekly) : 0;
 
   return {
     periods,
     bonusPeriodNumber,
+    raiseStartPeriod,
+    preRaiseGrossBiweekly,
+    postRaiseGrossBiweekly,
+    annualRaiseGain,
+    totalNetTakeHomeAnnual,
+    totalGrossAnnual,
     earlyPhaseNetBiweekly,
+    postRaisePhaseNetBiweekly,
     latePhaseNetBiweekly,
     maxOutPayPeriod401k,
     maxOutPayPeriodHsa,

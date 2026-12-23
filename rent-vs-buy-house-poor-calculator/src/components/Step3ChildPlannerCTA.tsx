@@ -1,18 +1,15 @@
 import React from 'react';
-import type { UserHousingInputs } from '../types';
-import { analyzeHousePoorStatus } from '../utils/calculator';
+import type { UserHousingInputs, HousePoorAnalysis } from '../types';
+import { fmtCurrency as fmt } from '../utils/formatters';
 import { Baby, ArrowRight, Sparkles } from 'lucide-react';
 
 interface Step3ChildPlannerCTAProps {
   inputs: UserHousingInputs;
+  analysis: HousePoorAnalysis;
 }
 
-export const Step3ChildPlannerCTA: React.FC<Step3ChildPlannerCTAProps> = ({ inputs }) => {
-  const analysis = analyzeHousePoorStatus(inputs);
+export const Step3ChildPlannerCTA: React.FC<Step3ChildPlannerCTAProps> = ({ inputs, analysis }) => {
   const leftoverCash = Math.max(0, analysis.leftoverCashBufferBuy);
-
-  const fmt = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
   const childPlannerUrl = `/child-financial-investment-planner/?monthlySurplus=${Math.round(leftoverCash)}&state=${encodeURIComponent(inputs.state)}`;
 

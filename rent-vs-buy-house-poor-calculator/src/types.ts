@@ -8,21 +8,22 @@ export interface LifestyleExpenses {
   otherMisc: number;
 }
 
-export type AssetCategory = 'primary_home' | 'second_home' | 'luxury_car' | 'yacht' | 'custom';
+export type AssetCategory = 'primary_home' | 'rentvest' | 'big_purchase';
+export type BigPurchasePreset = 'vehicle' | 'renovation' | 'second_home' | 'custom';
 
 export interface UserHousingInputs {
   monthlyTakeHome: number; // Liquid net cash in hand per month
   payFrequency: 'monthly' | 'biweekly';
   state: string;
 
-  // Selected Asset Category
+  // Selected Planning Mode
   assetType: AssetCategory;
 
-  // Rent Info
+  // Baseline Housing (Rent in primary_home/rentvest; Rent or Current Mortgage in big_purchase)
   isRenter: boolean;
   currentRent: number;
 
-  // Target Buy Specs
+  // Mode 1: Primary Home Specs
   zipCode: string;
   cityName?: string;
   targetBeds: number;
@@ -43,13 +44,40 @@ export interface UserHousingInputs {
   maintenancePercentAnnual: number; // e.g. 1.0%
   customPmiPercent?: number; // optional custom PMI % override
 
+  // Mode 2: Rentvesting (Rent Locally + Buy Outside City)
+  rentvestZipCode: string;
+  rentvestCityName: string;
+  rentvestPropertyPrice: number;
+  rentvestDownPaymentPercent: number;
+  rentvestInterestRate: number;
+  rentvestLoanTermYears: number;
+  rentvestPropertyTaxRate: number;
+  rentvestInsuranceAnnual: number;
+  rentvestHoaMonthly: number;
+  rentvestMaintenancePercentAnnual: number;
+  rentvestExpectedMonthlyRent: number;
+  rentvestPropertyMgmtPercent: number;
+  rentvestVacancyPercent: number;
+
+  // Mode 3: Big Purchase Stress-Test (Additive on top of current housing)
+  bigPurchasePreset: BigPurchasePreset;
+  bigPurchaseName: string;
+  bigPurchasePrice: number;
+  bigPurchaseFinancing: 'loan' | 'cash';
+  bigPurchaseDownPaymentPercent: number;
+  bigPurchaseInterestRate: number;
+  bigPurchaseLoanTermYears: number;
+  bigPurchaseMonthlyUpkeep: number;
+  bigPurchaseMonthlyIncomeOffset: number;
+  bigPurchaseAnnualDepreciationPercent: number; // positive = depreciates, negative = appreciates
+
   // Non-Housing Lifestyle Expenses
   lifestyle: LifestyleExpenses;
 
-  // Homeownership Readiness Levers
+  // Readiness Levers
   rainyDayBufferTarget?: number; // default $500 or $1000
   annualSalaryRaisePercent?: number; // default 3%
-  monthlyDownPaymentSavings?: number; // monthly down payment savings while renting
+  monthlyDownPaymentSavings?: number; // monthly savings toward goal
 }
 
 export interface HomeReadinessPoint {
@@ -113,14 +141,72 @@ export interface HousePoorAnalysis {
   expenseOptimization: ExpenseOptimizationRecommendation;
   stressTestMetrics: StressTestMetrics;
 
-  // 5 Institutional-Grade Layers
+  // 5 Institutional-Grade Layers (Primary Home)
   institutional: InstitutionalAnalysis;
 
-  // Safe Max Home Price
+  // Mode-specific breakdowns
+  rentvest?: RentvestAnalysis;
+  bigPurchase?: BigPurchaseAnalysis;
+
+  // Safe Max Purchase Price
   maxSafeHomePrice: number;
 
   // Live MLS URL
   mlsSearchUrl: string;
+}
+
+export interface RentvestAnalysis {
+  propertyPrice: number;
+  downPaymentAmount: number;
+  closingCosts: number;
+  totalCashInvested: number;
+  loanAmount: number;
+  monthlyPrincipalAndInterest: number;
+  monthlyPropertyTax: number;
+  monthlyInsurance: number;
+  monthlyPmi: number;
+  monthlyHoa: number;
+  monthlyMaintenance: number;
+  totalPropertyPiti: number;
+
+  grossMonthlyRent: number;
+  vacancyLossMonthly: number;
+  propertyMgmtMonthly: number;
+  effectiveMonthlyRent: number;
+
+  // Positive = out-of-pocket monthly top-up; Negative = net positive cashflow!
+  netMonthlyPropertyCarry: number;
+  combinedMonthlyHousingCost: number; // Local Rent + Net Property Carry
+
+  capRatePercent: number;
+  cashOnCashReturnPercent: number;
+  rentvestNetWorth10Yr: number;
+  rentAndInvestSpx10Yr: number;
+  netWorthDelta10Yr: number;
+  stressedMonthlyCarryIfVacancyDoubles: number;
+}
+
+export interface BigPurchaseAnalysis {
+  purchaseName: string;
+  purchasePrice: number;
+  isCashPurchase: boolean;
+  downPaymentAmount: number;
+  loanAmount: number;
+  monthlyLoanPayment: number;
+  monthlyUpkeep: number;
+  monthlyIncomeOffset: number;
+  netMonthlyPurchaseCost: number;
+  combinedMonthlyHousingAndPurchase: number; // Baseline housing + net purchase cost
+  monthsToSaveUpfrontCash: number;
+
+  // 5-Yr & 10-Yr True Cost & Opportunity Cost
+  totalCashOutlay5Yr: number;
+  estimatedResidualValue5Yr: number;
+  trueNetCost5Yr: number;
+  opportunityCostSpx5Yr: number;
+  totalCashOutlay10Yr: number;
+  estimatedResidualValue10Yr: number;
+  opportunityCostSpx10Yr: number;
 }
 
 export interface InstitutionalAnalysis {
@@ -177,10 +263,4 @@ export interface StressTestMetrics {
   housingExpenseRatio: number; // HER = PITI / Gross
   riskLevel: 'low' | 'moderate' | 'house_poor';
   riskLabel: string;
-}
-
-export interface NetWorthProjectionPoint {
-  year: number;
-  buyNetWorth: number;      // Home Equity + Home Value Appreciation
-  rentAndInvestNetWorth: number; // Invested Savings in S&P500 at 7% return
 }

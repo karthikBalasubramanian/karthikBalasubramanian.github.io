@@ -1,5 +1,7 @@
 import React from 'react';
 import type { UserHousingInputs } from '../types';
+import { sumLifestyleExpenses } from '../utils/calculator';
+import { fmtCurrency as fmt } from '../utils/formatters';
 import { ShoppingCart, Car, Wifi, Utensils, HeartPulse, Calculator } from 'lucide-react';
 
 interface LifestyleBudgetInputsProps {
@@ -22,19 +24,9 @@ export const LifestyleBudgetInputs: React.FC<LifestyleBudgetInputsProps> = ({
     });
   };
 
-  const totalLifestyle =
-    (l.groceries || 0) +
-    (l.utilities || 0) +
-    (l.carPaymentInsurance || 0) +
-    (l.subscriptionsStreaming || 0) +
-    (l.diningOutEntertainment || 0) +
-    (l.healthMedical || 0) +
-    (l.otherMisc || 0);
+  const totalLifestyle = sumLifestyleExpenses(l);
 
   const surplusBeforeHousing = Math.max(0, inputs.monthlyTakeHome - totalLifestyle);
-
-  const fmt = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl text-slate-100 space-y-5">
