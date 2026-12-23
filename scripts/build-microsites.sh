@@ -12,9 +12,16 @@ DEST="${1:-$ROOT/_site}"
 mkdir -p "$DEST"
 cd "$ROOT"
 
+MICROSITES=(
+  "child-financial-investment-planner"
+  "paycheck-tax-investment-allocator"
+  "rent-vs-buy-house-poor-calculator"
+  "rsu-hold-vs-sell-simulator"
+)
+
 found=0
-while IFS= read -r pkg; do
-  dir="$(dirname "$pkg" | sed 's|^\./||')"
+for dir in "${MICROSITES[@]}"; do
+  [ -f "$dir/package.json" ] || { echo "ERROR: missing $dir/package.json" >&2; exit 1; }
   found=$((found + 1))
   echo "=========================================="
   echo "Building microsite: $dir"
@@ -37,8 +44,7 @@ while IFS= read -r pkg; do
   cp -r "$dir/dist/." "$DEST/$dir/"
   touch "$DEST/$dir/.nojekyll"
   echo "Copied $dir/dist -> $DEST/$dir"
-done < <(find . -mindepth 2 -maxdepth 2 -name package.json \
-           -not -path '*/node_modules/*' -not -path './shared/*' -not -path './_site/*' | sort)
+done
 
 echo "Built $found microsite(s)."
 [ "$found" -gt 0 ]
@@ -50,8 +56,7 @@ if [ -f "$SITEMAP" ]; then
   if [ -n "$SITE_URL" ]; then
     TODAY="$(date -u +%Y-%m-%d)"
     ADDED=0
-    while IFS= read -r pkg; do
-      dir="$(dirname "$pkg" | sed 's|^\./||')"
+    for dir in "${MICROSITES[@]}"; do
       loc="${SITE_URL}/${dir}/"
       if ! grep -q "<loc>${loc}</loc>" "$SITEMAP"; then
         ENTRY="<url><loc>${loc}</loc><lastmod>${TODAY}</lastmod></url>"
@@ -63,8 +68,7 @@ fs.writeFileSync(p, txt.replace("</urlset>", entry + "\n</urlset>"));
 ' "$SITEMAP" "$ENTRY"
         ADDED=$((ADDED + 1))
       fi
-    done < <(find . -mindepth 2 -maxdepth 2 -name package.json \
-               -not -path '*/node_modules/*' -not -path './shared/*' -not -path './_site/*' | sort)
+    done
     echo "Added $ADDED microsite URL(s) to $SITEMAP."
   fi
 fi
