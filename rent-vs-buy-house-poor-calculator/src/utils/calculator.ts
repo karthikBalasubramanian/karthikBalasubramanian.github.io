@@ -24,12 +24,65 @@ export function sumLifestyleExpenses(l: LifestyleExpenses): number {
   );
 }
 
-function calcMonthlyPayment(principal: number, annualRatePct: number, termYears: number): number {
+export function calcMonthlyPayment(principal: number, annualRatePct: number, termYears: number): number {
   if (principal <= 0 || termYears <= 0) return 0;
   const n = termYears * 12;
   const r = annualRatePct / 100 / 12;
   if (r <= 0) return principal / n;
   return (principal * (r * Math.pow(1 + r, n))) / (Math.pow(1 + r, n) - 1);
+}
+
+export interface PropertyPitiParams {
+  price: number;
+  downPct: number;
+  interestRate: number;
+  loanTermYears: number;
+  propertyTaxRate: number;
+  annualInsurance: number;
+  pmiAnnualRate?: number; // e.g. 0.0075 for primary, 0.0085 for investment
+  customPmiPercent?: number;
+  monthlyHoa?: number;
+  maintenancePercentAnnual?: number;
+}
+
+export function computePropertyPiti(params: PropertyPitiParams): MortgageBreakdown {
+  const price = Math.max(0, params.price);
+  const downPct = Math.min(100, Math.max(0, params.downPct));
+  const downPaymentAmount = price * (downPct / 100);
+  const loanAmount = Math.max(0, price - downPaymentAmount);
+
+  const monthlyPrincipalAndInterest = calcMonthlyPayment(loanAmount, params.interestRate, params.loanTermYears);
+  const monthlyPropertyTax = (price * (params.propertyTaxRate / 100)) / 12;
+  const monthlyInsurance = params.annualInsurance / 12;
+
+  let monthlyPmi = 0;
+  if (params.customPmiPercent !== undefined) {
+    monthlyPmi = (loanAmount * (params.customPmiPercent / 100)) / 12;
+  } else if (downPct < 20) {
+    monthlyPmi = (loanAmount * (params.pmiAnnualRate ?? 0.0075)) / 12;
+  }
+
+  const monthlyHoa = params.monthlyHoa || 0;
+  const monthlyMaintenance = (price * ((params.maintenancePercentAnnual ?? 0) / 100)) / 12;
+  const totalMonthlyPiti =
+    monthlyPrincipalAndInterest +
+    monthlyPropertyTax +
+    monthlyInsurance +
+    monthlyPmi +
+    monthlyHoa +
+    monthlyMaintenance;
+
+  return {
+    loanAmount,
+    downPaymentAmount,
+    monthlyPrincipalAndInterest,
+    monthlyPropertyTax,
+    monthlyInsurance,
+    monthlyPmi,
+    monthlyHoa,
+    monthlyMaintenance,
+    totalMonthlyPiti,
+  };
 }
 
 function calcRemainingBalance(principal: number, annualRatePct: number, termYears: number, monthsElapsed: number): number {
@@ -46,30 +99,36 @@ function calcRemainingBalance(principal: number, annualRatePct: number, termYear
 export function calculateRentvestBreakdown(inputs: UserHousingInputs): RentvestAnalysis {
   const price = Math.max(0, inputs.rentvestPropertyPrice || 425000);
   const downPct = Math.min(100, Math.max(0, inputs.rentvestDownPaymentPercent ?? 20));
-  const downPaymentAmount = price * (downPct / 100);
   const closingCosts = Math.round(price * 0.03);
-  const totalCashInvested = downPaymentAmount + closingCosts;
-  const loanAmount = Math.max(0, price - downPaymentAmount);
-
   const rate = inputs.rentvestInterestRate ?? 7.0;
   const term = inputs.rentvestLoanTermYears || 30;
-  const monthlyPrincipalAndInterest = calcMonthlyPayment(loanAmount, rate, term);
-
   const zipData = lookupZipCode(inputs.rentvestZipCode || '78704', inputs.state);
   const taxRate = inputs.rentvestPropertyTaxRate ?? zipData.propertyTaxRate;
-  const monthlyPropertyTax = (price * (taxRate / 100)) / 12;
-  const monthlyInsurance = (inputs.rentvestInsuranceAnnual ?? Math.round(price * 0.005)) / 12;
-  const monthlyPmi = downPct < 20 ? (loanAmount * 0.0085) / 12 : 0;
-  const monthlyHoa = inputs.rentvestHoaMonthly || 0;
-  const monthlyMaintenance = (price * ((inputs.rentvestMaintenancePercentAnnual ?? 1.0) / 100)) / 12;
 
-  const totalPropertyPiti =
-    monthlyPrincipalAndInterest +
-    monthlyPropertyTax +
-    monthlyInsurance +
-    monthlyPmi +
-    monthlyHoa +
-    monthlyMaintenance;
+  const piti = computePropertyPiti({
+    price,
+    downPct,
+    interestRate: rate,
+    loanTermYears: term,
+    propertyTaxRate: taxRate,
+    annualInsurance: inputs.rentvestInsuranceAnnual ?? Math.round(price * 0.005),
+    pmiAnnualRate: 0.0085,
+    monthlyHoa: inputs.rentvestHoaMonthly || 0,
+    maintenancePercentAnnual: inputs.rentvestMaintenancePercentAnnual ?? 1.0,
+  });
+
+  const {
+    downPaymentAmount,
+    loanAmount,
+    monthlyPrincipalAndInterest,
+    monthlyPropertyTax,
+    monthlyInsurance,
+    monthlyPmi,
+    monthlyHoa,
+    monthlyMaintenance,
+    totalMonthlyPiti: totalPropertyPiti,
+  } = piti;
+  const totalCashInvested = downPaymentAmount + closingCosts;
 
   const grossMonthlyRent = Math.max(0, inputs.rentvestExpectedMonthlyRent || 0);
   const vacancyPct = Math.min(50, Math.max(0, inputs.rentvestVacancyPercent ?? 6));
@@ -223,66 +282,19 @@ export function calculateBigPurchaseBreakdown(inputs: UserHousingInputs): BigPur
 
 export function calculateMortgagePiti(inputs: UserHousingInputs): MortgageBreakdown {
   const homePrice = inputs.targetHomePrice || 850000;
-  const downPaymentPercent = inputs.downPaymentPercent ?? 20;
-  const downPaymentAmount = homePrice * (downPaymentPercent / 100);
-  const loanAmount = Math.max(0, homePrice - downPaymentAmount);
-
-  const annualInterestRate = inputs.interestRate || 6.5;
-  const monthlyRate = annualInterestRate / 100 / 12;
-  const totalPayments = (inputs.loanTermYears || 30) * 12;
-
-  let monthlyPrincipalAndInterest = 0;
-  if (monthlyRate > 0 && totalPayments > 0 && loanAmount > 0) {
-    monthlyPrincipalAndInterest =
-      (loanAmount * (monthlyRate * Math.pow(1 + monthlyRate, totalPayments))) /
-      (Math.pow(1 + monthlyRate, totalPayments) - 1);
-  }
-
-  // Property Tax (ZIP specific or user override)
   const zipData = lookupZipCode(inputs.zipCode, inputs.state);
-  const effectiveTaxRate = inputs.propertyTaxRate || zipData.propertyTaxRate;
-  const monthlyPropertyTax = (homePrice * (effectiveTaxRate / 100)) / 12;
-
-  // Homeowners Insurance (est 0.45% of home value annually or user override)
-  const annualInsurance = inputs.homeInsuranceAnnual || Math.round(homePrice * 0.0045);
-  const monthlyInsurance = annualInsurance / 12;
-
-  // PMI (Private Mortgage Insurance if down payment < 20% or custom PMI override)
-  let monthlyPmi = 0;
-  if (inputs.customPmiPercent !== undefined) {
-    monthlyPmi = (loanAmount * (inputs.customPmiPercent / 100)) / 12;
-  } else if (downPaymentPercent < 20) {
-    monthlyPmi = (loanAmount * 0.0075) / 12; // ~0.75% annual PMI rate
-  }
-
-  // HOA (Toggleable on/off)
-  const monthlyHoa = (inputs.hasHoa ?? true) ? (inputs.hoaMonthly || 0) : 0;
-
-  // Maintenance Reserve (Toggleable out-of-pocket reserve fund)
-  const annualMaintenanceRate = inputs.maintenancePercentAnnual ?? 1.0;
-  const monthlyMaintenance = (inputs.includeMaintenanceInPiti ?? true)
-    ? (homePrice * (annualMaintenanceRate / 100)) / 12
-    : 0;
-
-  const totalMonthlyPiti =
-    monthlyPrincipalAndInterest +
-    monthlyPropertyTax +
-    monthlyInsurance +
-    monthlyPmi +
-    monthlyHoa +
-    monthlyMaintenance;
-
-  return {
-    loanAmount,
-    downPaymentAmount,
-    monthlyPrincipalAndInterest,
-    monthlyPropertyTax,
-    monthlyInsurance,
-    monthlyPmi,
-    monthlyHoa,
-    monthlyMaintenance,
-    totalMonthlyPiti,
-  };
+  return computePropertyPiti({
+    price: homePrice,
+    downPct: inputs.downPaymentPercent ?? 20,
+    interestRate: inputs.interestRate || 6.5,
+    loanTermYears: inputs.loanTermYears || 30,
+    propertyTaxRate: inputs.propertyTaxRate || zipData.propertyTaxRate,
+    annualInsurance: inputs.homeInsuranceAnnual || Math.round(homePrice * 0.0045),
+    pmiAnnualRate: 0.0075,
+    customPmiPercent: inputs.customPmiPercent,
+    monthlyHoa: (inputs.hasHoa ?? true) ? (inputs.hoaMonthly || 0) : 0,
+    maintenancePercentAnnual: (inputs.includeMaintenanceInPiti ?? true) ? (inputs.maintenancePercentAnnual ?? 1.0) : 0,
+  });
 }
 
 export function generateRedfinMlsUrl(zipCode: string, beds: number, baths: number, maxPrice: number): string {

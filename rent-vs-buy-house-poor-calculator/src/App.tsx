@@ -5,8 +5,10 @@ import { Header } from './components/Header';
 import { NetTakeHomeBanner } from './components/NetTakeHomeBanner';
 import { AssetTypeSelector } from './components/AssetTypeSelector';
 import { LifestyleBudgetInputs } from './components/LifestyleBudgetInputs';
+import { RentvestRecommenderCard } from './components/RentvestRecommenderCard';
 import { PropertySearchInputs } from './components/PropertySearchInputs';
 import { HousePoorDiagnosisCard } from './components/HousePoorDiagnosisCard';
+import { NearbyAffordableZipsCard } from './components/NearbyAffordableZipsCard';
 import { LocalBuyerBracketCard } from './components/LocalBuyerBracketCard';
 import { BuyOptimizationEngine } from './components/BuyOptimizationEngine';
 import { InstitutionalDecisionEngine } from './components/InstitutionalDecisionEngine';
@@ -254,6 +256,12 @@ export default function App() {
           onChange={handleInputChange}
         />
 
+        {/* Proactive Rentvesting Top 5 / Top 10 ZIP Recommender (Rentvest Mode Only) */}
+        <RentvestRecommenderCard
+          inputs={inputs}
+          onChange={handleInputChange}
+        />
+
         {/* Property & Location Search Inputs */}
         <PropertySearchInputs
           inputs={inputs}
@@ -262,6 +270,13 @@ export default function App() {
 
         {/* Primary Decision Engine: House Poor Diagnosis Card */}
         <HousePoorDiagnosisCard
+          inputs={inputs}
+          analysis={analysis}
+          onChange={handleInputChange}
+        />
+
+        {/* Nearby Affordable ZIPs + Commute & Schools (Primary Home Mode Only) */}
+        <NearbyAffordableZipsCard
           inputs={inputs}
           analysis={analysis}
           onChange={handleInputChange}
