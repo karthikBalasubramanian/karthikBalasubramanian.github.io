@@ -23,7 +23,9 @@ Our one-number-at-a-time `a * b` loop from Part 3 can't touch a single Tensor Co
 
 In Part 3's [2D tiled kernel](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/#3-2d-outer-products-warp-tiling--lds128-area-beats-perimeter), each thread owned a small `4 × 4` output patch of `C`. At every step along `k`, each thread pulled two tiny vectors from `A` and `B` into its own registers and looped over scalar fused multiply-adds (`FFMA`, computing `c = a * b + c` one number at a time). Even across a full 32-thread warp, one `FFMA` instruction only does **32 multiply-adds**.
 
-A **Tensor Core** changes the unit of work from a scalar to a **mini-matrix**. Instead of each lane multiplying two single numbers, the **entire 32-thread warp issues one `mma.sync` instruction together** (Matrix Multiply-Accumulate) on a **`16 × 8` tile of `A`** and an **`8 × 8` tile of `B`**—computing **1,024 multiply-adds in a single instruction**:
+A **Tensor Core** changes the unit of work from a scalar to a **mini-matrix**. Instead of each lane multiplying two single numbers, the **entire 32-thread warp issues one `mma.sync` instruction together** (Matrix Multiply-Accumulate) on a **`16 × 8` tile of `A`** and an **`8 × 8` tile of `B`**—producing a **`16 × 8` tile of `C`**.
+
+Because `16 × 8 = 128` output cells each compute a length-`8` dot product, one `mma.sync.m16n8k8` instruction executes **`16 × 8 × 8 = 1,024` multiply-adds** (2,048 FLOPs). Across the **32 threads** of the warp, that works out to **`4` elements of `A`**, **`2` elements of `B`**, and **`4` elements of `C`** held per thread in registers:
 
 <div class="tc-fig" data-scene="cuda-vs-tc"></div>
 
@@ -71,16 +73,20 @@ You don't need to memorize which thread holds which cell. The main difference fr
 
 If every thread fetched its scattered fragment values from Shared Memory one number at a time, the warp would spend dozens of separate load instructions just setting up one math step.
 
-Instead, NVIDIA provides **`ldmatrix`** (load matrix), a warp-wide instruction that loads an `8 × 8` tile (64 numbers) from Shared Memory in one go:
+Instead, NVIDIA provides **`ldmatrix`** (load matrix), a warp-wide instruction that loads one or more `8 × 8` tiles from Shared Memory in one go—with one key twist to keep straight: **fewer threads supply row *addresses*, while all 32 threads receive *data*.**
 
-1. 8 threads (`T0` through `T7`) each pass the starting address of one row in Shared Memory.
-2. The hardware reads all 8 rows together and distributes 2 numbers into each of the 32 threads' registers (`32 × 2 = 64`), already arranged in the layout `mma.sync` expects.
+| Instruction | Tiles loaded | **Input:** threads supplying row addresses | **Output:** elements dealt to **every** thread (`T0–T31`) | Used for `m16n8k8` |
+| :--- | :--- | :--- | :--- | :--- |
+| **`ldmatrix.x1`** | 1 × `(8×8)` = `64` | `T0–T7` *(rest ignored)* | **`2`** / thread (`32 × 2 = 64`) | **`B`** (`8×8`, with `.trans`) |
+| **`ldmatrix.x2`** | 2 × `(8×8)` = `128` | `T0–T15` *(rest ignored)* | **`4`** / thread (`32 × 4 = 128`) | **`A`** (`16×8`, two stacked `8×8` tiles) |
+| **`ldmatrix.x4`** | 4 × `(8×8)` = `256` | `T0–T31` *(all 32 used)* | **`8`** / thread (`32 × 8 = 256`) | Larger MMA shapes |
+{: .table .table-bordered .table-striped }
 
-Watch how `T0`–`T7` point to the 8 rows on the left and which 2 numbers land in each thread on the right:
+Toggle between **1 Tile: 8×8 (`.x1`)**, **Matrix A: 16×8 (`.x2`)**, and **Matrix B: 8×8 (`.x1.trans`)** below to watch the row pointers on the left feed every thread on the right:
 
 <div class="tc-fig" data-scene="ldmatrix-fragments"></div>
 
-`ldmatrix` also supports loading 2 or 4 tiles in a single instruction (`.x2`, `.x4`), and it includes a hardware transpose (`.trans`). Because matrix multiplication pairs rows of `A` with columns of `B`, clicking **`.trans (Matrix B)`** above shows how `ldmatrix` flips `B` sideways on the way into registers so each thread receives column elements without any extra transpose step.
+Because matrix multiplication pairs rows of `A` with columns of `B`, clicking **Matrix B: 8×8 (`.x1.trans`)** shows how `ldmatrix` flips `B` sideways on the way into registers so each thread receives column elements without any extra transpose step.
 
 ---
 
