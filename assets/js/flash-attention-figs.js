@@ -91,6 +91,9 @@
         width: 100%;
         height: 350px;
       }
+      .fa-fig[data-scene="transformer-block"] .fa-fig-canvas-wrap {
+        height: 270px;
+      }
       .fa-fig[data-scene="tiled-sm-flow"] .fa-fig-canvas-wrap {
         height: 385px;
       }
@@ -272,6 +275,270 @@
     root.appendChild(foot);
 
     return { wrap, foot, buttons };
+  }
+
+  /* =========================================================================
+   * Scene 0: Pre-Norm Transformer Block (with Residual Skip Connections)
+   * ========================================================================= */
+  function mountTransformerBlock(root) {
+    const footText = {
+      classic:
+        '<strong>Classic Pre-Norm block:</strong> Data splits at each residual branch—one path passes through <strong>LayerNorm → Attention / MLP</strong>, while the skip connection carries the original signal straight into <strong>+</strong>. This post zooms into the highlighted <strong>Attention</strong> block.',
+      modern:
+        '<strong>Modern (Qwen-like) block:</strong> <strong>RMSNorm</strong> replaces LayerNorm, <strong>RoPE</strong> injects token positions inside Attention, dropout is typically omitted, and some models swap the dense FFN for <strong>MoE</strong>. One final norm sits after the last block.'
+    };
+
+    const { wrap, foot, buttons } = createShell(
+      root,
+      'Inside 1 Transformer Block: Residual Flow & Where Attention Sits',
+      [
+        { id: 'modern', label: 'Modern (Qwen-like)', active: true },
+        { id: 'classic', label: 'Classic Pre-Norm' },
+        { id: 'play', label: 'Pause', active: true }
+      ],
+      footText.modern
+    );
+
+    const { ctx, state } = setupCanvas(wrap);
+    let mode = 'modern';
+    let playing = true;
+    let t = 0;
+
+    function setMode(m) {
+      mode = m;
+      buttons.modern.classList.toggle('active', m === 'modern');
+      buttons.classic.classList.toggle('active', m === 'classic');
+      foot.innerHTML = footText[m];
+    }
+
+    buttons.modern.addEventListener('click', () => setMode('modern'));
+    buttons.classic.addEventListener('click', () => setMode('classic'));
+    buttons.play.addEventListener('click', () => {
+      playing = !playing;
+      buttons.play.textContent = playing ? 'Pause' : 'Play';
+      buttons.play.classList.toggle('active', playing);
+    });
+
+    function drawNode(x, y, w, h, title, sub, stroke, fill, textCol, mutedCol, glow) {
+      ctx.save();
+      if (glow) {
+        ctx.shadowColor = stroke;
+        ctx.shadowBlur = 14;
+      }
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = glow ? 2.4 : 1.5;
+      roundRect(ctx, x, y, w, h, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.textAlign = 'center';
+      ctx.font = '700 11px Inter, system-ui, sans-serif';
+      ctx.fillStyle = textCol;
+      ctx.fillText(title, x + w / 2, y + h / 2 - (sub ? 3 : -4));
+      if (sub) {
+        ctx.font = '500 9.5px Inter, system-ui, sans-serif';
+        ctx.fillStyle = mutedCol;
+        ctx.fillText(sub, x + w / 2, y + h / 2 + 12);
+      }
+    }
+
+    function drawAdd(cx, cy, r, c, active) {
+      ctx.save();
+      ctx.fillStyle = active ? c.emeraldSoft : c.panel;
+      ctx.strokeStyle = c.emerald;
+      ctx.lineWidth = active ? 2.4 : 1.8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '700 15px Inter, system-ui, sans-serif';
+      ctx.fillStyle = c.emerald;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('+', cx, cy + 0.5);
+      ctx.restore();
+    }
+
+    function drawSkip(xStart, xEnd, yMid, yTop, c, prog) {
+      const r = 10;
+      ctx.save();
+      ctx.strokeStyle = c.emerald;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(xStart, yMid - 4);
+      ctx.lineTo(xStart, yTop + r);
+      ctx.arcTo(xStart, yTop, xStart + r, yTop, r);
+      ctx.lineTo(xEnd - r, yTop);
+      ctx.arcTo(xEnd, yTop, xEnd, yTop + r, r);
+      ctx.lineTo(xEnd, yMid - 15);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Arrowhead down into '+'
+      ctx.fillStyle = c.emerald;
+      ctx.beginPath();
+      ctx.moveTo(xEnd, yMid - 13);
+      ctx.lineTo(xEnd - 4.5, yMid - 21);
+      ctx.lineTo(xEnd + 4.5, yMid - 21);
+      ctx.closePath();
+      ctx.fill();
+
+      // Label above arch
+      ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+      ctx.fillStyle = c.emerald;
+      ctx.textAlign = 'center';
+      ctx.fillText('residual skip', (xStart + xEnd) / 2, yTop - 7);
+
+      // Moving dot along skip path
+      if (prog >= 0 && prog <= 1) {
+        const up = yMid - yTop;
+        const across = xEnd - xStart;
+        const total = up + across + up;
+        const d = prog * total;
+        let px = xStart, py = yMid;
+        if (d < up) {
+          py = yMid - d;
+        } else if (d < up + across) {
+          px = xStart + (d - up);
+          py = yTop;
+        } else {
+          px = xEnd;
+          py = yTop + (d - up - across);
+        }
+        ctx.fillStyle = c.emerald;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function draw(dt) {
+      if (playing) t += dt;
+      const dark = isDarkTheme();
+      const c = palette(dark);
+      const { w, h } = state;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(0, 0, w, h);
+
+      const pad = Math.max(14, w * 0.025);
+      const avail = w - pad * 2;
+      const yMid = Math.round(h * 0.56);
+      const ySkip = Math.round(h * 0.24);
+      const bh = 54;
+      const by = yMid - bh / 2;
+
+      // Outer dashed frame around 1 block
+      const blkPadX = Math.max(4, avail * 0.008);
+      ctx.save();
+      ctx.strokeStyle = c.panelBorder;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      roundRect(ctx, pad + 44, ySkip - 26, avail - 88, h - (ySkip - 26) - 42, 12);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      ctx.textAlign = 'center';
+      ctx.font = '700 10px Inter, system-ui, sans-serif';
+      ctx.fillStyle = c.muted;
+      ctx.fillText('1 Transformer Block (repeated × L layers)', w / 2, h - 22);
+
+      // Proportional x layout
+      const items = [
+        { k: 'in',   f: 0.075 },
+        { k: 'n1',   f: 0.125 },
+        { k: 'attn', f: 0.175 },
+        { k: 'add1', f: 0.055 },
+        { k: 'n2',   f: 0.125 },
+        { k: 'ffn',  f: 0.145 },
+        { k: 'add2', f: 0.055 },
+        { k: 'out',  f: 0.075 }
+      ];
+      const gapFrac = (1 - items.reduce((s, a) => s + a.f, 0)) / (items.length - 1);
+      const pos = {};
+      let cx = pad;
+      items.forEach((it) => {
+        const iw = it.f * avail;
+        pos[it.k] = { x: cx, w: iw, cx: cx + iw / 2 };
+        cx += iw + gapFrac * avail;
+      });
+
+      const cycle = (t * 0.38) % 1;
+      const inFirst = cycle < 0.5;
+      const p1 = inFirst ? cycle * 2 : -1;
+      const p2 = inFirst ? -1 : (cycle - 0.5) * 2;
+
+      // Connector arrows along main spine
+      const pairs = [
+        ['in', 'n1'], ['n1', 'attn'], ['attn', 'add1'],
+        ['add1', 'n2'], ['n2', 'ffn'], ['ffn', 'add2'], ['add2', 'out']
+      ];
+      pairs.forEach(([a, b]) => {
+        const x1 = a.startsWith('add') ? pos[a].cx + 14 : pos[a].x + pos[a].w + 2;
+        const x2 = b.startsWith('add') ? pos[b].cx - 14 : pos[b].x - 2;
+        drawArrow(ctx, x1, yMid, x2, yMid, c.muted, 1.8);
+      });
+
+      // Residual skip taps
+      const tap1 = pos.in.x + pos.in.w + (pos.n1.x - (pos.in.x + pos.in.w)) / 2;
+      const tap2 = pos.add1.cx + 16 + (pos.n2.x - (pos.add1.cx + 16)) / 2;
+      drawSkip(tap1, pos.add1.cx, yMid, ySkip, c, p1);
+      drawSkip(tap2, pos.add2.cx, yMid, ySkip, c, p2);
+
+      // Tap dots
+      ctx.fillStyle = c.emerald;
+      ctx.beginPath(); ctx.arc(tap1, yMid, 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(tap2, yMid, 3.2, 0, Math.PI * 2); ctx.fill();
+
+      // Main nodes
+      const normLabel = mode === 'modern' ? 'RMSNorm' : 'LayerNorm';
+      const ffnTitle = mode === 'modern' ? 'FFN / MoE' : 'MLP / FFN';
+      const ffnSub = mode === 'modern' ? 'dense or sparse' : '2-layer dense';
+
+      drawNode(pos.in.x, by + 6, pos.in.w, bh - 12, 'x', '4096×4096', c.panelBorder, c.panel, c.text, c.muted, false);
+      drawNode(pos.n1.x, by + 4, pos.n1.w, bh - 8, normLabel, '', c.panelBorder, c.subtle, c.text, c.muted, false);
+      drawNode(
+        pos.attn.x, by - 4, pos.attn.w, bh + 8,
+        'Attention',
+        mode === 'modern' ? 'Q,K,V + RoPE' : 'Q, K, V',
+        c.cyan, c.cyanSoft, c.text, c.cyan, true
+      );
+      drawAdd(pos.add1.cx, yMid, 13, c, p1 > 0.85);
+      drawNode(pos.n2.x, by + 4, pos.n2.w, bh - 8, normLabel, '', c.panelBorder, c.subtle, c.text, c.muted, false);
+      drawNode(pos.ffn.x, by, pos.ffn.w, bh, ffnTitle, ffnSub, c.violet, c.violetSoft, c.text, c.muted, false);
+      drawAdd(pos.add2.cx, yMid, 13, c, p2 > 0.85);
+      drawNode(pos.out.x, by + 6, pos.out.w, bh - 12, "x'", '4096×4096', c.panelBorder, c.panel, c.text, c.muted, false);
+
+      // Subtle animated pulse dot on main path
+      const pulseX = pos.in.cx + (pos.out.cx - pos.in.cx) * cycle;
+      ctx.save();
+      ctx.fillStyle = c.cyan;
+      ctx.shadowColor = c.cyan;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(pulseX, yMid + bh / 2 + 12, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Tiny pill above Attention
+      ctx.textAlign = 'center';
+      ctx.font = '700 9.5px Inter, system-ui, sans-serif';
+      ctx.fillStyle = c.cyan;
+      ctx.fillText('THIS POST ↓', pos.attn.cx, by - 12);
+
+      // Bottom footnote
+      ctx.font = '500 9.5px Inter, system-ui, sans-serif';
+      ctx.fillStyle = c.muted;
+      ctx.fillText('After the very last block: 1 final Norm → LM Head (next token prediction)', w / 2, h - 7);
+    }
+
+    return draw;
   }
 
   /* =========================================================================
@@ -972,6 +1239,7 @@
    * 3. Auto-Mount, Visibility Pause, & Theme Sync
    * ========================================================================= */
   const REGISTRY = {
+    'transformer-block': mountTransformerBlock,
     'hbm-traffic': mountHbmTraffic,
     'tiled-sm-flow': mountTiledSmFlow,
     'online-softmax': mountOnlineSoftmax

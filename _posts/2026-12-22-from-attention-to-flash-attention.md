@@ -26,11 +26,9 @@ We will start with a quick map of where attention sits inside a Transformer bloc
 
 At a high level, an LLM takes raw text, tokenizes it into integer **token IDs**, and maps each ID to a dense vector called a **token embedding**. Older Transformer architectures added a positional embedding right at this input stage. Modern LLMs generally skip additive positional embeddings at the input and inject position **inside** the attention block instead—most commonly via **RoPE** (Rotary Position Embeddings) applied to queries and keys before they are multiplied.
 
-Those input embeddings then pass through a stack of **Transformer blocks**. In a Pre-Norm block, data flows through:
+Those input embeddings then pass through a stack of **Transformer blocks**. Toggle between a classic Pre-Norm block and a modern Qwen-like block below to see the residual skip flow and where **Attention** sits:
 
-```text
-x → Norm → Attention → (+ Residual) → Norm → MLP / FFN → (+ Residual)
-```
+<div class="fa-fig" data-scene="transformer-block"></div>
 
 A few details have evolved over time: **RMSNorm** largely replaced LayerNorm, **dropout** is typically dropped in modern LLM pretraining, and many frontier models swap the dense feed-forward network (FFN) for a **Mixture of Experts (MoE)**. A single final output norm sits after the very last block, before predicting the next token.
 
@@ -57,7 +55,7 @@ Each head produces its own context-enriched output matrix $O$ of shape `(4096, 1
 For a single head, standard (unfused) attention without a mask executes as **four separate kernels**:
 
 1. **Attention scores ($S = Q K^T$):** Multiplies `(4096, 128) × (128, 4096)` to produce **`S` of shape `(4096, 4096)`** (`32 MiB` per head, **`1,024 MiB` / `1 GiB` across all 32 heads**).
-2. **Scale:** Divides every score by $\sqrt{d_k} = \sqrt{128}$ so dot products stay well-scaled. Output `S'` is still `(4096, 4096)`.
+2. **Scale:** Divides every score by $\sqrt{d_{\text{head}}} = \sqrt{128}$ so dot products stay well-scaled. Output $S'$ is still `(4096, 4096)`.
 3. **Softmax ($P = \text{softmax}(S')$):** Turns each row of scores into **attention probabilities `P`** that sum to 1. Still `(4096, 4096)`.
 4. **Weighted value sum ($O = P V$):** Multiplies `(4096, 4096) × (4096, 128)` to produce the final context matrix **`O` of shape `(4096, 128)`** (`1 MiB` per head, `32 MiB` across all 32 heads).
 
@@ -114,11 +112,11 @@ Instead of four separate kernels bouncing `(N, N)` matrices through HBM, FlashAt
 Just like we tiled matrix multiplication in [Part 3](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/), we split `Q`, `K`, and `V` into small blocks ("tiles") sized to fit inside each SM's fast on-chip **Shared Memory (up to 228 KB/SM)** and register file.
 
 Following the modern FlashAttention schedule:
-- We assign each SM a **tile of `Q` (`Q_i`)**. That SM owns the exact same output rows of **`O_i`**, initialized to zero in `FP32` registers.
-- Inside a loop, the SM streams small **tiles of `K` (`K_j`) and `V` (`V_j`)** from HBM into Shared Memory one pair at a time *(as many SMs run different `Q_i` tiles in parallel, the H100's 50 MB L2 cache naturally serves reused `K_j, V_j` tiles)*.
-- Every **matrix multiplication**—both **`S_ij = Q_i K_j^T`** and **`P̃_ij · V_j`**—runs on the **Tensor Cores**, using the same `mma.sync` / `wgmma`, register fragments, `ldmatrix`, and XOR-swizzled Shared Memory mechanics from [Part 4](/posts/beyond-cuda-cores-inside-tensor-cores/).
+- We assign each SM a **tile of $Q$ ($Q_i$)**. That SM owns the exact same output rows of **$O_i$**, initialized to zero in `FP32` registers.
+- Inside a loop, the SM streams small **tiles of $K$ ($K_j$) and $V$ ($V_j$)** from HBM into Shared Memory one pair at a time *(as many SMs run different $Q_i$ tiles in parallel, the H100's 50 MB L2 cache naturally serves reused $K_j, V_j$ tiles)*.
+- Every **matrix multiplication**—both **$S_{ij} = Q_i K_j^T$** and **$\tilde{P}_{ij} \cdot V_j$** (using the unnormalized tile weights $\tilde{P}_{ij}$)—runs on the **Tensor Cores**, using the same `mma.sync`, register fragments, `ldmatrix`, and XOR-swizzled Shared Memory mechanics from [Part 4](/posts/beyond-cuda-cores-inside-tensor-cores/) (or Hopper's 4-warp `wgmma`).
 - Every **non-matmul step**—scaling, causal masking, `max`, `exp`, and rescaling—runs right next door on the **CUDA cores and Special Function Units (SFUs)** inside the same SM sub-partition.
-- Each tiny `S_ij` tile is immediately discarded once `O_i` is updated in `FP32` registers. Only after looping over all `K_j, V_j` tiles does the SM write the finished `O_i` back to HBM **once**.
+- Each tiny $S_{ij}$ tile is immediately discarded once the running output is updated in `FP32` registers. Only after looping over all $K_j, V_j$ tiles does the SM write the finished $O_i$ back to HBM **once**.
 
 <div class="fa-fig" data-scene="tiled-sm-flow"></div>
 
@@ -130,20 +128,36 @@ $$\text{softmax}(x_k) = \frac{e^{x_k - m}}{\sum_r e^{x_r - m}}$$
 
 *(Even though `BF16` shares `FP32`'s huge exponent range and only overflows above `~88.72`, every framework still subtracts the row max because it costs almost nothing and works safely in both `FP16` and `BF16`.)*
 
-Normally, safe softmax sweeps a row **three times**: find the max, sum the exponentials, then divide. **Online softmax** (Milakov & Gimelshein, 2018) cuts standalone softmax from three sweeps to **two** by tracking the running max **$m$** and running sum **$\ell$** together—writing the final probabilities still takes a second sweep once the final sum is known.
+Normally, safe softmax sweeps a row **three times**:
+1. **Sweep 1:** read the row to find the maximum `m`.
+2. **Sweep 2:** read the row again to sum $e^{\text{score} - m}$.
+3. **Sweep 3:** read the row a third time to divide each exponential by that sum.
 
-**Attention does even better:** it never needs to write the probabilities `P` at all—only the weighted value mix **`O`**! By carrying a third running value, the unnormalized output **$\tilde{O}_i$**, and dividing by $\ell$ once at the very end, FlashAttention finishes in **1 fused sweep** over keys and values:
+**Online softmax** (Milakov & Gimelshein, 2018) merges Sweeps 1 and 2 into a single pass by updating the running max and running sum together. For *standalone* softmax, writing out the final probabilities still takes a **second sweep** once the final sum is known—because early entries can't be divided until the end of the row is reached.
 
-1. **Update the running max** when a new tile `S_ij` arrives:
+**Attention does even better:** it never needs to save the probabilities `P`—only the final weighted mix **`O`**. To do that in **1 fused sweep** over keys and values, each row carries just **3 running numbers** in registers:
+
+- **$m$** — the **largest score seen so far** (starts at $-\infty$).
+- **$\ell$** — the **running softmax denominator**: the sum of $e^{\text{score} - m}$ across all tiles seen so far (starts at `0`).
+- **$\tilde{O}$** — the **running unnormalized output**: each value multiplied by its $e^{\text{score} - m}$, summed up *before* dividing by $\ell$ (starts at `0`).
+
+When a new tile $S_{ij}$ arrives, suppose it contains a **bigger** score than anything we saw before ($m_{\text{new}} > m_{\text{old}}$). Our old $\ell_{\text{old}}$ and $\tilde{O}_{\text{old}}$ were shifted by $m_{\text{old}}$, not $m_{\text{new}}$. Instead of going back to re-read old tiles, we multiply both by a single **rescale factor** $\alpha = e^{m_{\text{old}} - m_{\text{new}}}$. Because multiplying powers of $e$ adds their exponents, the old max cancels out for every past score at once ($e^{s - m_{\text{old}}} \cdot e^{m_{\text{old}} - m_{\text{new}}} = e^{s - m_{\text{new}}}$).
+
+*(If the new tile has no bigger score, $m_{\text{new}} = m_{\text{old}}$, so $\alpha = e^0 = 1$ and nothing changes.)*
+
+Putting that together, every tile runs these four steps:
+
+1. **Update the running max:**
    $$m_{\text{new}} = \max(m_{\text{old}},\, m_{\text{tile}})$$
-2. **Compute the rescale factor** $\alpha = e^{m_{\text{old}} - m_{\text{new}}}$ and update the running sum:
-   $$\ell_{\text{new}} = \alpha \cdot \ell_{\text{old}} + \sum e^{S_{ij} - m_{\text{new}}}$$
-3. **Update the running output accumulator** `Õ_i` using the same rescale factor:
-   $$\tilde{O}_{\text{new}} = \alpha \cdot \tilde{O}_{\text{old}} + e^{S_{ij} - m_{\text{new}}} V_j$$
-4. **Normalize once at the very end** after the last `K_j, V_j` tile finishes:
+2. **Rescale the old denominator and add the new tile's exponentials:**
+   $$\ell_{\text{new}} = \underbrace{\alpha \cdot \ell_{\text{old}}}_{\text{past tiles, rescaled}} + \underbrace{\sum e^{S_{ij} - m_{\text{new}}}}_{\text{new tile}}$$
+   where $\alpha = e^{m_{\text{old}} - m_{\text{new}}}$.
+3. **Rescale the old partial output and add the new tile's weighted values:**
+   $$\tilde{O}_{\text{new}} = \underbrace{\alpha \cdot \tilde{O}_{\text{old}}}_{\text{past output, rescaled}} + \underbrace{e^{S_{ij} - m_{\text{new}}} V_j}_{\text{new tile}}$$
+4. **Divide by $\ell$ once at the very end** after the last `K_j, V_j` tile finishes:
    $$O_i = \frac{\tilde{O}_{\text{final}}}{\ell_{\text{final}}}$$
 
-There is **zero approximation** here. Whenever a later tile produces a larger score, $\alpha = e^{m_{\text{old}} - m_{\text{new}}}$ shrinks both the previous running sum and the previous running output by the exact factor needed so every past and present term shares the same denominator.
+There is **zero approximation** here—every past and present score ends up shifted by the exact same final max and divided by the exact same final denominator.
 
 Click through the concrete 4-score example below to watch a bigger score in Tile 2 trigger the exact rescale—and match full-row safe softmax to the last decimal:
 
@@ -157,10 +171,10 @@ Combining tiling, online softmax, and Tensor Cores, here is the entire fused Fla
 
 ```text
 # Each SM owns one tile Q_i and its matching output rows O_i
-Q_i = load_from_HBM(Q, tile=i)                # pinned in Shared Memory (read once)
-O_i = zeros_fp32()                            # running unnormalized output in FP32 registers
-m_i = -inf                                    # running row-wise max
-l_i = 0                                       # running row-wise exp sum
+Q_i     = load_from_HBM(Q, tile=i)            # pinned in Shared Memory (read once)
+O_tilde = zeros_fp32()                        # unnormalized running output (Õ_i) in FP32 registers
+m_i     = -inf                                # running row-wise max
+l_i     = 0                                   # running softmax denominator (ℓ_i)
 
 for each K_j, V_j tile from HBM into Shared Memory:
 
@@ -168,19 +182,19 @@ for each K_j, V_j tile from HBM into Shared Memory:
     S_ij = tensor_core_matmul(Q_i, K_j.T)
 
     # 2. CUDA Cores / SFUs: scale, causal mask, and online softmax update
-    S_ij  = apply_scale_and_causal_mask(S_ij)
-    m_new = max(m_i, row_max(S_ij))
-    alpha = exp(m_i - m_new)                  # rescale factor for past tiles
-    P_ij  = exp(S_ij - m_new)                 # unnormalized tile weights
-    l_i   = alpha * l_i + row_sum(P_ij)
+    S_ij    = apply_scale_and_causal_mask(S_ij)
+    m_new   = max(m_i, row_max(S_ij))
+    alpha   = exp(m_i - m_new)                # rescale factor; 0 on first tile (exp(-inf) = 0)
+    P_tilde = exp(S_ij - m_new)               # unnormalized tile weights (P̃_ij)
+    l_i     = alpha * l_i + row_sum(P_tilde)
 
-    # 3. Rescale old output + Tensor Cores: accumulate P_ij @ V_j into FP32 O_i
-    O_i = alpha * O_i + tensor_core_matmul(cast_bf16(P_ij), V_j)
-    m_i = m_new
-    # S_ij and P_ij are discarded right here — never written to HBM!
+    # 3. Rescale old output + Tensor Cores: accumulate P̃_ij @ V_j into FP32 O_tilde
+    O_tilde = alpha * O_tilde + tensor_core_matmul(cast_bf16(P_tilde), V_j)
+    m_i     = m_new
+    # S_ij and P_tilde are discarded right here — never written to HBM!
 
 # 4. Divide once at the end and write finished O_i back to HBM once
-O_i = O_i / l_i
+O_i = O_tilde / l_i
 store_to_HBM(O, tile=i, O_i)
 ```
 
@@ -190,7 +204,7 @@ store_to_HBM(O, tile=i, O_i)
 
 - **Total FLOPs:** Still **`O(N² d)`** — FlashAttention computes the exact same matrix multiplies (`274.9 billion` FLOPs at `N = 4,096`), and training does slightly *more* FLOPs because of backward-pass recomputation.
 - **Peak HBM storage:** Drops from **`O(N²)`** (`2 GiB` of `S` and `P` at `N = 4,096`; **`128 GiB`** at `N = 32,768`) down to **`O(N)`** — `S` and `P` are never allocated in HBM at all.
-- **HBM traffic & arithmetic intensity:** Theoretically, FlashAttention reduces HBM traffic from $\Theta(Nd + N^2)$ to $\Theta(N^2 d^2 / M)$, where $M$ is on-chip SRAM size (and since $d^2 \ll M$ for typical head sizes, traffic shrinks dramatically). Eliminating those `(N, N)` HBM round-trips pushes arithmetic intensity sharply rightward on the Roofline—toward the compute-bound zone where our **989.4 TFLOP/s Tensor Cores** can stay busy.
+- **HBM traffic & arithmetic intensity:** Theoretically, FlashAttention reduces HBM traffic from $O(Nd + N^2)$ to $O(N^2 d^2 / M)$, where $M$ is the SM's on-chip SRAM size (so for typical head sizes like $d = 128$, the ratio $d^2 / M$ is small and HBM traffic shrinks dramatically). Eliminating those `(N, N)` HBM round-trips pushes arithmetic intensity sharply rightward on the Roofline—toward the compute-bound zone where our **989.4 TFLOP/s Tensor Cores** can stay busy.
 
 ---
 
