@@ -11,13 +11,14 @@ math: true
 image:
   path: /assets/img/posts/gpu-ecosystem-bottleneck/roofline-generation-shift.gif
   alt: Animated Roofline plot showing the ridge point shifting right from V100 to A100 to H100, stranding a fixed kernel in the memory-bound zone
+hide_hero_image: true
 ---
 
 {% include series-nav.html %}
 
-In Part 1, we saw a frustrating paradox: AI accelerators advertise enormous peak compute numbers, yet single-user LLM generation leaves most of that capacity sitting idle while waiting on memory. High-concurrency batching—and asynchronous agent workloads—helps by amortizing model weight reads across many tokens.
+In Part 1, we saw a frustrating paradox at the **workload and serving layer**: AI accelerators advertise enormous peak compute numbers, yet single-user LLM generation leaves most of that capacity sitting idle while waiting on memory. Asynchronous agent workloads and high-concurrency batching solve that first half of the problem by removing human latency constraints and amortizing shared model weight reads across many tokens.
 
-But batching alone does not solve the memory wall. It cannot save un-fused kernels that round-trip intermediate tensors to HBM, it cannot share per-request KV caches across users, and as we will see below, newer GPUs keep raising the compute-to-bandwidth bar faster than old kernels can keep up. To understand why—and why kernel engineering is the practical way out—we need to open up the GPU and look at where data lives, how far it travels, and what sets the physical speed limit of any kernel.
+Now we move down to the **silicon and kernel layer**. Even with plenty of concurrent requests to batch, the memory wall doesn't disappear on its own: batching cannot save un-fused kernels that round-trip intermediate tensors to HBM, it cannot share per-request KV caches across users, and as we will see below, newer GPUs keep raising the compute-to-bandwidth bar faster than old kernels can keep up. To understand why both layers are needed—and how kernel engineering turns unlocked concurrency into real Tensor Core utilization—we need to open up the GPU and look at where data lives, how far it travels, and what sets the physical speed limit of any kernel.
 
 ---
 
@@ -117,7 +118,7 @@ Watch what happens to a kernel with a fixed arithmetic intensity of **180 FLOPs/
 
 Worse, the hardware limits are frozen once the chip ships. On-chip SRAM barely scales at modern process nodes and sits against die-area limits, and while HBM *capacity* can grow by stacking more DRAM dies, an H100's **256 KB/SM of SRAM** and **3.35 TB/s of HBM-to-SM bandwidth** are fixed in silicon.
 
-You cannot widen the HBM bus or add more shared memory in software. The only way to stop Tensor Cores from waiting is to **squeeze as many floating-point operations as possible out of every byte you fetch**: tiling data into registers and shared memory for reuse, fusing operations so intermediates never round-trip to HBM, and overlapping whatever memory latency remains. That is where GPU kernel engineering stops being an optional polish and becomes the only real lever left.
+You cannot widen the HBM bus or add more shared memory in software. Once workload batching has done all it can, the essential on-chip lever left to stop Tensor Cores from waiting is to **squeeze as many floating-point operations as possible out of every byte you fetch**: tiling data into registers and shared memory for reuse, fusing operations so intermediates never round-trip to HBM, and overlapping whatever memory latency remains. That is where GPU kernel engineering stops being an optional polish and becomes a core requirement.
 
 ---
 

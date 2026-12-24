@@ -13,6 +13,7 @@ math: true
 image:
   path: /assets/img/posts/great-ai-compromise/roofline-batching-shift.gif
   alt: Animated H100 Roofline model showing batching moving LLM decode from memory-bound at Batch 1 to compute-bound past the ridge point
+hide_hero_image: true
 ---
 
 {% include series-nav.html %}
@@ -238,7 +239,7 @@ When autonomous agents work on complex tasks, **real-time streaming latency beco
 * **Unlocking Peak MFU:** Operating in batch mode allows GPU clusters to hit **60%+ MFU continuously**. 
 * **10x Cost Reduction:** Moving the needle on throughput efficiency means the exact same H100 cluster can process **5x to 10x more reasoning tokens per dollar**.
 
-When we remove the human from the real-time interaction loop, we eliminate the low-MFU memory bottleneck. Compute hardware finally runs at its theoretical limits, transforming AI reasoning from an expensive luxury into an abundant, non-stop utility.
+When we remove the human from the real-time interaction loop, we remove the latency-imposed ceiling on batching. Shared model weight reads can finally be amortized across hundreds of concurrent streams, pulling linear-layer matrix multiplications out of the `Batch = 1` memory ditch and transforming AI reasoning from an expensive luxury into an abundant, non-stop utility.
 
 ---
 
@@ -246,9 +247,9 @@ When we remove the human from the real-time interaction loop, we eliminate the l
 
 When you prompt an LLM today and watch words stream across your screen, you are witnessing an intentional economic trade-off: data centers sacrifice raw hardware efficiency—letting 90% of GPU compute capacity sit idle—just to satisfy human real-time perception.
 
-But as AI shifts from interactive chatbots to autonomous long-horizon agents working non-stop in the background, latency constraints fall away. In an agent-driven world, GPUs will no longer sit idle waiting for index cards—they will run at full saturation, day and night.
+As AI shifts from interactive chatbots to autonomous long-horizon agents working non-stop in the background, those latency constraints fall away. Agents solve the **workload** side of the utilization problem by giving GPUs enough concurrent work to batch. Turning that concurrency into real silicon utilization, however, still runs straight into the hardware's memory hierarchy—unshared per-request KV caches, un-fused intermediate tensors, and a compute-to-bandwidth gap that widens with every new GPU generation.
 
-> **Next in the Kernel Engineering Series →** Batching and asynchronous agents amortize *weight reads*, but they don't solve everything. In [Part 2: Why Faster GPUs Leave Lazy Kernels Starving](/posts/why-faster-gpus-leave-lazy-kernels-starving/), we drop the kitchen analogies and open up the H100 die—down to SMs, warps, Tensor Cores, and the `max()` kernel time bound.
+> **Next in the Kernel Engineering Series →** Workload batching is half the equation; what happens on the chip is the other half. In [Part 2: Why Faster GPUs Leave Lazy Kernels Starving](/posts/why-faster-gpus-leave-lazy-kernels-starving/), we open up the H100 die—down to SMs, warps, Tensor Cores, and the `max()` kernel time bound—to see why even well-batched workloads still depend on kernel engineering.
 {: .prompt-tip }
 
 ---
