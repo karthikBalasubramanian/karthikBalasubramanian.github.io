@@ -11,6 +11,7 @@ math: true
 image:
   path: /assets/img/posts/gpu-ecosystem-bottleneck/roofline-generation-shift.gif
   alt: Animated Roofline plot showing the ridge point shifting right from V100 to A100 to H100, stranding a fixed kernel in the memory-bound zone
+hide_hero_image: true
 ---
 
 {% include series-nav.html %}

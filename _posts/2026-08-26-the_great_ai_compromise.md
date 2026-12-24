@@ -13,6 +13,7 @@ math: true
 image:
   path: /assets/img/posts/great-ai-compromise/roofline-batching-shift.gif
   alt: Animated H100 Roofline model showing batching moving LLM decode from memory-bound at Batch 1 to compute-bound past the ridge point
+hide_hero_image: true
 ---
 
 {% include series-nav.html %}
