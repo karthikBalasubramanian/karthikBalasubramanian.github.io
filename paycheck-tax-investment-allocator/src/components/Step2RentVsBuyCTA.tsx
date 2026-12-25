@@ -1,5 +1,6 @@
 import React from 'react';
 import { UserFinancialInputs, TaxBreakdownResult } from '../types';
+import { fmtCurrency as fmt } from '../utils/formatters';
 import { Home, ArrowRight, Sparkles } from 'lucide-react';
 
 interface Step2RentVsBuyCTAProps {
@@ -14,8 +15,6 @@ export const Step2RentVsBuyCTA: React.FC<Step2RentVsBuyCTAProps> = ({ inputs, ta
   const monthlyNet = Math.round(annualNetTimeline / 12);
   const baseMonthlyNet = Math.round(annualBaseNet / 12);
   const rsuMonthlyNet = Math.round(annualRsuNet / 12);
-  const fmt = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
   const queryParams = new URLSearchParams({
     monthlyNet: String(monthlyNet),

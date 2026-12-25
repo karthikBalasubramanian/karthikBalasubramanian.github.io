@@ -35,7 +35,6 @@ function getReliableCountyIfValidZip(zip: string, rec: RedfinZipRecord): CountyA
 }
 
 export type RentvestStrategy = 'balanced' | 'cashflow' | 'appreciation';
-export type NearbyPriority = 'balanced' | 'value' | 'commute';
 
 export interface RentvestRecommendation {
   zip: string;
@@ -259,7 +258,6 @@ export interface NearbyAffordableZip {
   propertyTaxRate: number;
   estimatedMonthlyPiti: number;
   monthlyBufferLeft: number;
-  isStretch: boolean;
   topsisScore: number; // 0-100
   isParetoOptimal: boolean;
   priceYoyPercent?: number;
@@ -279,8 +277,6 @@ export interface NearbyAffordableOptions {
   originZip: string;
   radiusMiles: 15 | 30 | 45 | 60 | 90;
   limit: 5 | 10;
-  priority: NearbyPriority;
-  includeStretch: boolean;
 }
 
 export function recommendNearbyAffordableZips(
@@ -301,7 +297,7 @@ export function recommendNearbyAffordableZips(
   const rainyDayTarget = inputs.rainyDayBufferTarget ?? 500;
   const targetSqFt = Math.max(800, inputs.minSqFt || 1800);
 
-  // Safe PITI ceiling: respects BOTH rainy-day buffer AND the 45% House-Poor guardrail
+  // Cashflow-safe PITI ceiling (preserves lifestyle + rainy-day cushion)
   const maxSafePiti = Math.round(getSafeHousingPitiCap(monthlyTakeHome, totalLifestyle, rainyDayTarget));
 
   if (!originCoord) {
@@ -324,7 +320,6 @@ export function recommendNearbyAffordableZips(
   const maintPct = (inputs.includeMaintenanceInPiti ?? true)
     ? (inputs.maintenancePercentAnnual ?? propertyProfile.defaultMaintenancePct)
     : 0;
-  const maxAllowedPiti = options.includeStretch ? maxSafePiti * 1.1 : maxSafePiti;
 
   // Scan up to max(radiusMiles, 120) so we can also provide exact Constraint Relaxation hints if radiusMiles has 0 matches
   const scanRadius = Math.max(options.radiusMiles, 120);
@@ -376,7 +371,7 @@ export function recommendNearbyAffordableZips(
     });
     const estimatedMonthlyPiti = Math.round(piti.totalMonthlyPiti);
 
-    if (estimatedMonthlyPiti > maxAllowedPiti) continue;
+    if (estimatedMonthlyPiti > maxSafePiti) continue;
 
     // Track nearest matching distance even beyond current radius for Constraint Relaxation
     if (nearestMatchingRadiusMiles === null || dist < nearestMatchingRadiusMiles) {
@@ -403,7 +398,6 @@ export function recommendNearbyAffordableZips(
       propertyTaxRate: taxRate,
       estimatedMonthlyPiti,
       monthlyBufferLeft: Math.round(monthlyTakeHome - totalLifestyle - estimatedMonthlyPiti),
-      isStretch: estimatedMonthlyPiti > maxSafePiti,
       topsisScore: 0,
       isParetoOptimal: false,
       priceYoyPercent: rec.yoy,
@@ -434,19 +428,12 @@ export function recommendNearbyAffordableZips(
     if (estSqFt >= 600) maxAffordableSqFtInRadius = estSqFt;
   }
 
-  // 1. TOPSIS multi-criteria scoring
-  const weights =
-    options.priority === 'commute'
-      ? { buffer: 0.22, commute: 0.50, ppsf: 0.18, yoy: 0.10 }
-      : options.priority === 'value'
-      ? { buffer: 0.35, commute: 0.12, ppsf: 0.38, yoy: 0.15 }
-      : { buffer: 0.32, commute: 0.30, ppsf: 0.26, yoy: 0.12 };
-
+  // 1. TOPSIS multi-criteria scoring (balanced across cash cushion, commute, value & growth)
   const topsisScores = computeTopsisScores(candidates, [
-    { weight: weights.buffer, direction: 'max', value: (c) => c.monthlyBufferLeft },
-    { weight: weights.commute, direction: 'min', value: (c) => c.distanceMiles },
-    { weight: weights.ppsf, direction: 'min', value: (c) => c.ppsf },
-    { weight: weights.yoy, direction: 'max', value: (c) => Math.min(12, Math.max(-5, c.priceYoyPercent ?? 0)) },
+    { weight: 0.32, direction: 'max', value: (c) => c.monthlyBufferLeft },
+    { weight: 0.30, direction: 'min', value: (c) => c.distanceMiles },
+    { weight: 0.26, direction: 'min', value: (c) => c.ppsf },
+    { weight: 0.12, direction: 'max', value: (c) => Math.min(12, Math.max(-5, c.priceYoyPercent ?? 0)) },
   ]);
 
   // 2. Pareto Frontier (Skyline) on (Distance min, Spec-Matched PITI min, YoY max)
@@ -456,8 +443,7 @@ export function recommendNearbyAffordableZips(
   ]);
 
   candidates.forEach((c, idx) => {
-    // Slight tie-breaker penalty for stretch picks so strictly safe ZIPs rank cleanly ahead
-    c.topsisScore = Math.max(0, topsisScores[idx] - (c.isStretch ? 6 : 0));
+    c.topsisScore = topsisScores[idx];
     c.isParetoOptimal = paretoSet.has(idx);
   });
 

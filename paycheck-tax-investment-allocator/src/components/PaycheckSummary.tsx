@@ -1,5 +1,6 @@
 import React from 'react';
 import { UserFinancialInputs, TaxBreakdownResult } from '../types';
+import { fmtCurrency as formatCurrency } from '../utils/formatters';
 import { DollarSign, CheckCircle2, TrendingUp, Landmark, Shield, Wallet, ArrowDownRight, Sparkles, Layers } from 'lucide-react';
 
 interface PaycheckSummaryProps {
@@ -10,9 +11,6 @@ interface PaycheckSummaryProps {
 export const PaycheckSummary: React.FC<PaycheckSummaryProps> = ({ inputs, taxResult }) => {
   const isBiweekly = inputs.payFrequency !== 'annual';
   const mul = isBiweekly ? 1 : 26;
-
-  const formatCurrency = (amt: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(amt);
 
   const fmt = (val: number) => formatCurrency(val * mul);
 

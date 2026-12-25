@@ -32,8 +32,6 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
         originZip: commuteZip,
         radiusMiles,
         limit,
-        priority: 'balanced',
-        includeStretch: false,
       }),
     [inputs, commuteZip, radiusMiles, limit]
   );
@@ -168,10 +166,10 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
         <div className="bg-slate-950 border border-amber-800/50 rounded-xl p-5 space-y-3">
           <div className="space-y-1">
             <p className="text-sm font-bold text-amber-300">
-              No ZIP within {radiusMiles} miles of {commuteZip} fits a {targetSqFt.toLocaleString()} sqft home under your safe {fmt(maxSafePiti)}/mo PITI cap.
+              No ZIP within {radiusMiles} miles of {commuteZip} fits a {targetSqFt.toLocaleString()} sqft {activePropertyProfile.label} under your {fmt(maxSafePiti)}/mo cashflow-safe budget.
             </p>
             <p className="text-xs text-slate-300">
-              That's an honest constraint signal — rather than recommending a house-poor mortgage or a tiny condo, here are your exact relaxation levers:
+              Rather than stretching past your rainy-day cushion, here are the cleanest ways to unlock options:
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap text-xs">
@@ -242,11 +240,6 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
                             <Sparkles className="w-2.5 h-2.5" /> Best Trade-Off
                           </span>
                         )}
-                        {rec.isStretch && (
-                          <span className="text-[9px] font-mono bg-amber-950 text-amber-300 border border-amber-700/60 px-1.5 py-0.5 rounded">
-                            STRETCH
-                          </span>
-                        )}
                       </div>
                       <span className="text-[10px] text-slate-400 block">
                         {rec.countyName || `${rec.state} Region`} • ${rec.ppsf}/sqft • {rec.propertyTaxRate}% tax
@@ -272,7 +265,7 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
                       {fmt(rec.estimatedMonthlyPiti)}/mo
                     </td>
 
-                    <td className={`p-3 text-right font-mono font-bold ${rec.isStretch ? 'text-amber-300' : 'text-emerald-400'}`}>
+                    <td className="p-3 text-right font-mono font-bold text-emerald-400">
                       +{fmt(rec.monthlyBufferLeft)}/mo
                     </td>
 

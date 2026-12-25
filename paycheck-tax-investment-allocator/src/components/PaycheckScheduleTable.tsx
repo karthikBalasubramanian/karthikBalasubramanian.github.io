@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserFinancialInputs, TaxBreakdownResult } from '../types';
 import { BIWEEKLY_PERIOD_MONTHS } from '../utils/taxCalculator';
+import { fmtCurrency as fmt } from '../utils/formatters';
 import { Calendar, TrendingUp, CheckCircle2, AlertCircle, Zap, Shield, Sparkles, ArrowRight, DollarSign } from 'lucide-react';
 
 interface PaycheckScheduleTableProps {
@@ -22,9 +23,6 @@ export const PaycheckScheduleTable: React.FC<PaycheckScheduleTableProps> = ({
   const max401kPeriod = schedule.maxOutPayPeriod401k;
   const raiseStartPeriod = schedule.raiseStartPeriod;
   const raisePct = Math.max(0, inputs.expectedYearlyPayIncreasePercent ?? 0);
-
-  const fmt = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
   const displayedPeriods = filterMode === 'milestones'
     ? periods.filter(p => p.isBonusPeriod || p.isRsuVestPeriod || p.isRaiseStartPeriod || p.is401kCapHit || p.isHsaCapHit || p.isEsppCapHit || p.isSocialSecurityCapHit || p.periodNumber === 1 || p.periodNumber === 26)

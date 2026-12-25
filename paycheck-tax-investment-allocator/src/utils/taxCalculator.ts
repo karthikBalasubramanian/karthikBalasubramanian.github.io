@@ -94,17 +94,39 @@ function computeAnnualStateTax(
   return 0;
 }
 
+function getBaseGrossAnnual(inputs: UserFinancialInputs): number {
+  const payPeriods = getPayPeriodsCount(inputs.payFrequency);
+  return inputs.payFrequency === 'annual' ? inputs.grossSalary : inputs.grossSalary * payPeriods;
+}
+
+function getAnnualAccountCaps(
+  inputs: UserFinancialInputs,
+  taxLimits: ReturnType<typeof getTaxLimitsForYear>
+) {
+  const age = inputs.age || 30;
+  const catchup401k = age >= 60 && age <= 63 && taxLimits.TRADITIONAL_401K_SUPER_CATCHUP
+    ? taxLimits.TRADITIONAL_401K_SUPER_CATCHUP
+    : age >= 50
+      ? taxLimits.TRADITIONAL_401K_CATCHUP
+      : 0;
+  const max401kAnnual = taxLimits.TRADITIONAL_401K_MAX + catchup401k;
+  const employerHsaAnnual = inputs.employerHsaAnnual || 0;
+  const maxHsaStatutoryAnnual = inputs.hsaCoverage === 'family'
+    ? taxLimits.HSA_FAMILY_MAX + (age >= 55 ? taxLimits.HSA_CATCHUP : 0)
+    : taxLimits.HSA_SINGLE_MAX + (age >= 55 ? taxLimits.HSA_CATCHUP : 0);
+  const maxEmployeeHsaAnnual = Math.max(0, maxHsaStatutoryAnnual - employerHsaAnnual);
+  const discountFrac = (inputs.esppDiscountPercent || 15) / 100;
+  const maxEsppAnnualPayroll = 25000 * (1 - discountFrac);
+
+  return { max401kAnnual, employerHsaAnnual, maxHsaStatutoryAnnual, maxEmployeeHsaAnnual, maxEsppAnnualPayroll };
+}
+
 export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxBreakdownResult {
   const taxLimits = getTaxLimitsForYear(inputs.taxYear || 2027);
-  const payPeriods = getPayPeriodsCount(inputs.payFrequency);
+  const { max401kAnnual, employerHsaAnnual, maxEmployeeHsaAnnual, maxEsppAnnualPayroll } = getAnnualAccountCaps(inputs, taxLimits);
 
   // Normalize initial (pre-raise) gross to Annual and Biweekly equivalent
-  let baseGrossAnnual = 0;
-  if (inputs.payFrequency === 'annual') {
-    baseGrossAnnual = inputs.grossSalary;
-  } else {
-    baseGrossAnnual = inputs.grossSalary * payPeriods;
-  }
+  const baseGrossAnnual = getBaseGrossAnnual(inputs);
   const baseGrossBiweekly = baseGrossAnnual / 26;
 
   // Post-bonus pay increase takes effect on the paycheck immediately after bonusPayPeriodNumber
@@ -123,14 +145,6 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
   const rawPreTax401kBiweekly = inputs.traditional401kIsPercent
     ? (grossBiweekly * (inputs.traditional401k || 0)) / 100
     : (inputs.traditional401k || 0);
-  
-  const age = inputs.age || 30;
-  const catchup401k = age >= 60 && age <= 63 && taxLimits.TRADITIONAL_401K_SUPER_CATCHUP
-    ? taxLimits.TRADITIONAL_401K_SUPER_CATCHUP
-    : age >= 50
-      ? taxLimits.TRADITIONAL_401K_CATCHUP
-      : 0;
-  const max401kAnnual = taxLimits.TRADITIONAL_401K_MAX + catchup401k;
 
   let preTax401kBiweekly = rawPreTax401kBiweekly;
   if (preTax401kBiweekly * 26 > max401kAnnual) {
@@ -163,13 +177,7 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
   const total401kAccumulationBiweekly = employee401kBiweekly + companyMatchBiweekly;
   const total401kAccumulationAnnual = total401kAccumulationBiweekly * 26;
 
-  const employerHsaAnnual = inputs.employerHsaAnnual || 0;
   const employerHsaBiweekly = employerHsaAnnual / 26;
-
-  const maxHsaStatutoryAnnual = inputs.hsaCoverage === 'family'
-    ? taxLimits.HSA_FAMILY_MAX + (age >= 55 ? taxLimits.HSA_CATCHUP : 0)
-    : taxLimits.HSA_SINGLE_MAX + (age >= 55 ? taxLimits.HSA_CATCHUP : 0);
-  const maxEmployeeHsaAnnual = Math.max(0, maxHsaStatutoryAnnual - employerHsaAnnual);
 
   const rawHsaBiweekly = inputs.hsa || 0;
   let hsaBiweekly = rawHsaBiweekly;
@@ -241,8 +249,6 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
   const esppDiscountGainBiweekly = esppContributionBiweekly * ((inputs.esppDiscountPercent || 15) / 100);
 
   // IRS Section 423 annual ESPP payroll deduction cap ($21,250 max for 15% discount on $25,000 FMV)
-  const discountFrac = (inputs.esppDiscountPercent || 15) / 100;
-  const maxEsppAnnualPayroll = 25000 * (1 - discountFrac);
   const esppContributionAnnual = Math.min(esppContributionBiweekly * 26, maxEsppAnnualPayroll);
 
   const postTaxContributionsBiweekly =
@@ -512,27 +518,12 @@ export function generatePaycheckSchedule(
   rsuTaxOut?: { federal: number; state: number; fica: number; sdi: number }
 ): PaycheckScheduleResult {
   const taxLimits = getTaxLimitsForYear(inputs.taxYear || 2027);
-  const payPeriods = getPayPeriodsCount(inputs.payFrequency);
+  const { max401kAnnual, maxHsaStatutoryAnnual, maxEsppAnnualPayroll } = getAnnualAccountCaps(inputs, taxLimits);
   const bonusPeriodNumber = Math.min(26, Math.max(1, inputs.bonusPayPeriodNumber || 4));
   const stateInfo = US_STATES[inputs.state] || US_STATES['CA'];
-  const age = inputs.age || 30;
-  const catchup401k = age >= 60 && age <= 63 && taxLimits.TRADITIONAL_401K_SUPER_CATCHUP
-    ? taxLimits.TRADITIONAL_401K_SUPER_CATCHUP
-    : age >= 50
-      ? taxLimits.TRADITIONAL_401K_CATCHUP
-      : 0;
-  const max401kAnnual = taxLimits.TRADITIONAL_401K_MAX + catchup401k;
-  const maxHsaStatutoryAnnual = inputs.hsaCoverage === 'family'
-    ? taxLimits.HSA_FAMILY_MAX + (age >= 55 ? taxLimits.HSA_CATCHUP : 0)
-    : taxLimits.HSA_SINGLE_MAX + (age >= 55 ? taxLimits.HSA_CATCHUP : 0);
-  const discountFrac = (inputs.esppDiscountPercent || 15) / 100;
-  const maxEsppAnnualPayroll = 25000 * (1 - discountFrac);
 
   // Pre-raise vs post-raise biweekly salary
-  const baseGrossAnnual = inputs.payFrequency === 'annual'
-    ? inputs.grossSalary
-    : inputs.grossSalary * payPeriods;
-  const preRaiseGrossBiweekly = baseGrossAnnual / 26;
+  const preRaiseGrossBiweekly = getBaseGrossAnnual(inputs) / 26;
   const raisePct = Math.max(0, inputs.expectedYearlyPayIncreasePercent ?? 0);
   const hasRaise = raisePct > 0 && bonusPeriodNumber < 26;
   const raiseStartPeriod = hasRaise ? bonusPeriodNumber + 1 : null;
