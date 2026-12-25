@@ -9,6 +9,7 @@ export interface LifestyleExpenses {
 }
 
 export type AssetCategory = 'primary_home' | 'rentvest' | 'big_purchase';
+export type PropertyType = 'single_family' | 'townhouse' | 'condo' | 'multi_family';
 export type BigPurchasePreset = 'vehicle' | 'renovation' | 'second_home' | 'custom';
 
 export interface UserHousingInputs {
@@ -25,6 +26,7 @@ export interface UserHousingInputs {
   currentRent: number;
 
   // Mode 1: Primary Home Specs
+  propertyType?: PropertyType;
   zipCode: string;
   cityName?: string;
   targetBeds: number;

@@ -9,8 +9,72 @@ import type {
   InstitutionalAnalysis,
   RentvestAnalysis,
   BigPurchaseAnalysis,
+  PropertyType,
 } from '../types';
 import { lookupZipCode } from '../data/zipDatabase';
+
+export interface PropertyTypeProfile {
+  id: PropertyType;
+  label: string;
+  shortLabel: string;
+  priceMultiplier: number; // Relative to ZIP all-residential median
+  defaultHasHoa: boolean;
+  defaultHoaMonthly: number;
+  defaultMaintenancePct: number;
+  defaultMinSqFt: number;
+  redfinFilter: string;
+}
+
+export const PROPERTY_TYPE_PROFILES: Record<PropertyType, PropertyTypeProfile> = {
+  single_family: {
+    id: 'single_family',
+    label: 'Single-Family Home',
+    shortLabel: 'Single-Family',
+    priceMultiplier: 1.05,
+    defaultHasHoa: false,
+    defaultHoaMonthly: 0,
+    defaultMaintenancePct: 1.0,
+    defaultMinSqFt: 1800,
+    redfinFilter: 'property-type=house',
+  },
+  townhouse: {
+    id: 'townhouse',
+    label: 'Townhouse',
+    shortLabel: 'Townhouse',
+    priceMultiplier: 0.90,
+    defaultHasHoa: true,
+    defaultHoaMonthly: 350,
+    defaultMaintenancePct: 0.75,
+    defaultMinSqFt: 1450,
+    redfinFilter: 'property-type=townhouse',
+  },
+  condo: {
+    id: 'condo',
+    label: 'Condo / Apartment',
+    shortLabel: 'Condo / Apt',
+    priceMultiplier: 0.72,
+    defaultHasHoa: true,
+    defaultHoaMonthly: 550,
+    defaultMaintenancePct: 0.5,
+    defaultMinSqFt: 1050,
+    redfinFilter: 'property-type=condo',
+  },
+  multi_family: {
+    id: 'multi_family',
+    label: 'Multi-Family (2–4 Unit)',
+    shortLabel: 'Multi-Family',
+    priceMultiplier: 1.15,
+    defaultHasHoa: false,
+    defaultHoaMonthly: 0,
+    defaultMaintenancePct: 1.25,
+    defaultMinSqFt: 2200,
+    redfinFilter: 'property-type=multifamily',
+  },
+};
+
+export function getPropertyTypeProfile(type?: PropertyType): PropertyTypeProfile {
+  return PROPERTY_TYPE_PROFILES[type || 'single_family'] || PROPERTY_TYPE_PROFILES.single_family;
+}
 
 export function sumLifestyleExpenses(l: LifestyleExpenses): number {
   return (
@@ -310,9 +374,16 @@ export function calculateMortgagePiti(inputs: UserHousingInputs): MortgageBreakd
   });
 }
 
-export function generateRedfinMlsUrl(zipCode: string, beds: number, baths: number, maxPrice: number): string {
+export function generateRedfinMlsUrl(
+  zipCode: string,
+  beds: number,
+  baths: number,
+  maxPrice: number,
+  propertyType?: PropertyType
+): string {
   const cleanZip = zipCode.trim() || '95113';
-  return `https://www.redfin.com/zipcode/${cleanZip}/filter/bedrooms=${beds},baths-min=${baths},max-price=${Math.round(maxPrice)}`;
+  const typeFilter = propertyType ? `${getPropertyTypeProfile(propertyType).redfinFilter},` : '';
+  return `https://www.redfin.com/zipcode/${cleanZip}/filter/${typeFilter}bedrooms=${beds},baths-min=${baths},max-price=${Math.round(maxPrice)}`;
 }
 
 export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnalysis {
@@ -745,7 +816,8 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
     mode === 'rentvest' ? (inputs.rentvestZipCode || '78704') : inputs.zipCode,
     inputs.targetBeds,
     inputs.targetBaths,
-    mode === 'rentvest' ? (inputs.rentvestPropertyPrice || 425000) : inputs.targetHomePrice
+    mode === 'rentvest' ? (inputs.rentvestPropertyPrice || 425000) : inputs.targetHomePrice,
+    mode === 'primary_home' ? inputs.propertyType : undefined
   );
 
   return {

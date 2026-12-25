@@ -2,7 +2,7 @@ import type { UserHousingInputs } from '../types';
 import { REDFIN_ZIP_DATA, STATE_DEFAULT_TAX_RATES, type RedfinZipRecord } from '../data/zipDatabase';
 import { findCountyForZip, type CountyAffordabilityRecord } from '../data/countyAffordability';
 import rawZipCoords from '../data/zipCoords.json' with { type: 'json' };
-import { computePropertyPiti, getSafeHousingPitiCap, sumLifestyleExpenses } from './calculator';
+import { computePropertyPiti, getPropertyTypeProfile, getSafeHousingPitiCap, sumLifestyleExpenses } from './calculator';
 import { computeTopsisScores, findParetoOptimalIndices, selectWithMmr } from './mcdm';
 
 const ZIP_COORDS = rawZipCoords as Record<string, number[]>;
@@ -316,11 +316,14 @@ export function recommendNearbyAffordableZips(
   }
 
   const [oLat, oLng] = originCoord;
+  const propertyProfile = getPropertyTypeProfile(inputs.propertyType);
   const downPct = Math.min(100, Math.max(0, inputs.downPaymentPercent ?? 20));
   const rate = inputs.interestRate || 6.5;
   const term = inputs.loanTermYears || 30;
-  const hoa = (inputs.hasHoa ?? true) ? (inputs.hoaMonthly || 0) : 0;
-  const maintPct = (inputs.includeMaintenanceInPiti ?? true) ? (inputs.maintenancePercentAnnual ?? 1.0) : 0;
+  const hoa = (inputs.hasHoa ?? propertyProfile.defaultHasHoa) ? (inputs.hoaMonthly || 0) : 0;
+  const maintPct = (inputs.includeMaintenanceInPiti ?? true)
+    ? (inputs.maintenancePercentAnnual ?? propertyProfile.defaultMaintenancePct)
+    : 0;
   const maxAllowedPiti = options.includeStretch ? maxSafePiti * 1.1 : maxSafePiti;
 
   // Scan up to max(radiusMiles, 120) so we can also provide exact Constraint Relaxation hints if radiusMiles has 0 matches
@@ -345,14 +348,18 @@ export function recommendNearbyAffordableZips(
     const dist = haversineMiles(oLat, oLng, lat, lng);
     if (dist > scanRadius) continue;
 
-    if (dist <= options.radiusMiles && rec.ppsf < lowestPpsfInRadius) {
-      lowestPpsfInRadius = rec.ppsf;
+    const typeAdjustedMedian = Math.round(rec.medianPrice * propertyProfile.priceMultiplier);
+    const typeAdjustedPpsf = Math.round(rec.ppsf * propertyProfile.priceMultiplier);
+
+    if (dist <= options.radiusMiles && typeAdjustedPpsf < lowestPpsfInRadius) {
+      lowestPpsfInRadius = typeAdjustedPpsf;
     }
 
-    // Conservative spec-matched price:
-    // - Scales UP (targetSqFt * ppsf) when user wants a larger home than the ZIP's median (avoids tiny downtown condo illusion)
-    // - Floors at rec.medianPrice when user wants a smaller home (avoids unrealistic land-free sub-median prices)
-    const estimatedSpecPrice = Math.max(rec.medianPrice, Math.round(targetSqFt * rec.ppsf));
+    // Conservative property-type & spec-matched price:
+    // - Scales ZIP all-residential median & $/sqft by property type (SFH / Townhouse / Condo / Multi-Family)
+    // - Scales UP (targetSqFt * adjustedPpsf) when user wants a larger home than typical
+    // - Floors at typeAdjustedMedian when user wants a smaller home (avoids unrealistic sub-median prices)
+    const estimatedSpecPrice = Math.max(typeAdjustedMedian, Math.round(targetSqFt * typeAdjustedPpsf));
     const stateInfo = STATE_DEFAULT_TAX_RATES[rec.state] || STATE_DEFAULT_TAX_RATES.OTHER;
     const taxRate = stateInfo.propertyTaxRate;
 
@@ -390,9 +397,9 @@ export function recommendNearbyAffordableZips(
       distanceMiles: Math.round(dist * 10) / 10,
       estCommuteMinLow,
       estCommuteMinHigh,
-      medianPrice: rec.medianPrice,
+      medianPrice: typeAdjustedMedian,
       estimatedSpecPrice,
-      ppsf: rec.ppsf,
+      ppsf: typeAdjustedPpsf,
       propertyTaxRate: taxRate,
       estimatedMonthlyPiti,
       monthlyBufferLeft: Math.round(monthlyTakeHome - totalLifestyle - estimatedMonthlyPiti),
@@ -404,7 +411,7 @@ export function recommendNearbyAffordableZips(
       saleToListRatio: rec.saleToList,
       mapsUrl: `https://www.google.com/maps/dir/?api=1&origin=${zip}&destination=${cleanOrigin}`,
       schoolsUrl: `https://www.greatschools.org/search/search.zipcode?zip=${zip}`,
-      mlsUrl: `https://www.redfin.com/zipcode/${zip}`,
+      mlsUrl: `https://www.redfin.com/zipcode/${zip}/filter/${propertyProfile.redfinFilter}`,
     });
   }
 

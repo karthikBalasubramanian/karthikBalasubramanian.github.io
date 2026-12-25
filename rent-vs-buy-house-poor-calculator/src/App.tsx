@@ -24,6 +24,7 @@ const DEFAULT_HOUSING_INPUTS: UserHousingInputs = {
   state: 'CA',
 
   assetType: 'primary_home',
+  propertyType: 'single_family',
 
   isRenter: true,
   currentRent: 3000,
@@ -154,6 +155,14 @@ function parseHousingInputs(raw: unknown): UserHousingInputs {
   // Migrate legacy assetType values from older localStorage/share links
   if (base.assetType !== 'primary_home' && base.assetType !== 'rentvest' && base.assetType !== 'big_purchase') {
     base.assetType = (src.assetType === 'second_home' ? 'rentvest' : 'big_purchase') as UserHousingInputs['assetType'];
+  }
+  if (
+    base.propertyType !== 'single_family' &&
+    base.propertyType !== 'townhouse' &&
+    base.propertyType !== 'condo' &&
+    base.propertyType !== 'multi_family'
+  ) {
+    base.propertyType = 'single_family';
   }
   base.lifestyle = sanitizeObject(src.lifestyle, DEFAULT_HOUSING_INPUTS.lifestyle, {
     groceries: [0, 100000],

@@ -5,6 +5,7 @@ import {
   type NearbyAffordableZip,
 } from '../utils/rentvestRecommender';
 import { fmtCurrency as fmt } from '../utils/formatters';
+import { getPropertyTypeProfile } from '../utils/calculator';
 import { Compass, MapPin, Car, GraduationCap, ExternalLink, ArrowDownRight, CheckCircle2, Sparkles } from 'lucide-react';
 
 interface NearbyAffordableZipsCardProps {
@@ -57,6 +58,7 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
   const maxDist = recommendations.length > 0 ? Math.max(...recommendations.map((r) => r.distanceMiles)) : 0;
   const minTime = recommendations.length > 0 ? Math.min(...recommendations.map((r) => r.estCommuteMinLow)) : 0;
   const maxTime = recommendations.length > 0 ? Math.max(...recommendations.map((r) => r.estCommuteMinHigh)) : 0;
+  const activePropertyProfile = getPropertyTypeProfile(inputs.propertyType);
   const lowestPpsf = recommendations.length > 0 ? Math.min(...recommendations.map((r) => r.ppsf)) : 0;
   const highestBuffer = recommendations.length > 0 ? Math.max(...recommendations.map((r) => r.monthlyBufferLeft)) : 0;
 
@@ -81,8 +83,8 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-base sm:text-lg font-extrabold text-white">
                 {analysis.isReadyToBuyToday
-                  ? `Spec-Matched Affordable Areas Within ${radiusMiles} Miles`
-                  : `Where Your ${targetSqFt.toLocaleString()} sqft (${inputs.targetBeds}bd/${inputs.targetBaths}ba) Home Fits Safely`}
+                  ? `Affordable ${activePropertyProfile.shortLabel} Areas Within ${radiusMiles} Miles`
+                  : `Where Your ${targetSqFt.toLocaleString()} sqft (${inputs.targetBeds}bd/${inputs.targetBaths}ba) ${activePropertyProfile.shortLabel} Fits Safely`}
               </h3>
               {originFound && (
                 <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
@@ -91,7 +93,7 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
               )}
             </div>
             <p className="text-xs text-slate-300">
-              Matched to your <strong className="text-white">{targetSqFt.toLocaleString()} sqft ({inputs.targetBeds}bd/{inputs.targetBaths}ba)</strong> target within your <strong className="text-emerald-300 font-mono">{fmt(maxSafePiti)}/mo</strong> cashflow-safe budget (preserving your rainy-day cushion).
+              Matched to your <strong className="text-white">{targetSqFt.toLocaleString()} sqft ({inputs.targetBeds}bd/{inputs.targetBaths}ba) {activePropertyProfile.label}</strong> target within your <strong className="text-emerald-300 font-mono">{fmt(maxSafePiti)}/mo</strong> cashflow-safe budget (preserving your rainy-day cushion).
             </p>
           </div>
         </div>
