@@ -2,7 +2,7 @@ import type { UserHousingInputs } from '../types';
 import { REDFIN_ZIP_DATA, STATE_DEFAULT_TAX_RATES, type RedfinZipRecord } from '../data/zipDatabase';
 import { findCountyForZip, type CountyAffordabilityRecord } from '../data/countyAffordability';
 import rawZipCoords from '../data/zipCoords.json' with { type: 'json' };
-import { computePropertyPiti, sumLifestyleExpenses } from './calculator';
+import { computePropertyPiti, getSafeHousingPitiCap, sumLifestyleExpenses } from './calculator';
 import { computeTopsisScores, findParetoOptimalIndices, selectWithMmr } from './mcdm';
 
 const ZIP_COORDS = rawZipCoords as Record<string, number[]>;
@@ -302,9 +302,7 @@ export function recommendNearbyAffordableZips(
   const targetSqFt = Math.max(800, inputs.minSqFt || 1800);
 
   // Safe PITI ceiling: respects BOTH rainy-day buffer AND the 45% House-Poor guardrail
-  const cashflowCap = Math.max(0, monthlyTakeHome - totalLifestyle - rainyDayTarget);
-  const housePoorCap = monthlyTakeHome * 0.45;
-  const maxSafePiti = Math.round(Math.min(cashflowCap, housePoorCap));
+  const maxSafePiti = Math.round(getSafeHousingPitiCap(monthlyTakeHome, totalLifestyle, rainyDayTarget));
 
   if (!originCoord) {
     return {

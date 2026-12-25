@@ -24,6 +24,20 @@ export function sumLifestyleExpenses(l: LifestyleExpenses): number {
   );
 }
 
+/**
+ * Single source of truth for the maximum safe monthly housing PITI:
+ * must preserve the user's rainy-day buffer AND stay at or below 45% of net take-home pay (house-poor guardrail).
+ */
+export function getSafeHousingPitiCap(
+  monthlyNetTakeHome: number,
+  totalLifestyle: number,
+  rainyDayBuffer: number
+): number {
+  const cashflowCap = Math.max(0, monthlyNetTakeHome - totalLifestyle - rainyDayBuffer);
+  const housePoorCap = monthlyNetTakeHome * 0.45;
+  return Math.min(cashflowCap, housePoorCap);
+}
+
 export function calcMonthlyPayment(principal: number, annualRatePct: number, termYears: number): number {
   if (principal <= 0 || termYears <= 0) return 0;
   const n = termYears * 12;
@@ -329,8 +343,8 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
 
   const leftoverCashBufferBuy = surplusCashBeforeHousing - monthlyBuyHousingCost;
   const housingNetPercentBuy = monthlyNetTakeHome > 0 ? (monthlyBuyHousingCost / monthlyNetTakeHome) * 100 : 0;
-  const isReadyToBuyToday = leftoverCashBufferBuy >= rainyDayBufferTarget;
   const isHousePoorBuy = leftoverCashBufferBuy < rainyDayBufferTarget || housingNetPercentBuy > 45;
+  const isReadyToBuyToday = !isHousePoorBuy;
 
   // 3. Baseline Housing (Renting / Before Purchase) Buffer
   const leftoverCashBufferRent = surplusCashBeforeHousing - monthlyRentHousingCost;
@@ -486,7 +500,7 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
       maxSafeHomePrice = monthlyPerDollar > 0 ? Math.round(maxLoanMonthly / monthlyPerDollar) : 0;
     }
   } else {
-    const targetMaxMonthlyPiti = Math.max(1000, surplusCashBeforeHousing - rainyDayBufferTarget);
+    const targetMaxMonthlyPiti = Math.max(1000, getSafeHousingPitiCap(monthlyNetTakeHome, totalLifestyleExpenses, rainyDayBufferTarget));
     maxSafeHomePrice = Math.round((inputs.targetHomePrice || 850000) * (targetMaxMonthlyPiti / Math.max(1, monthlyBuyHousingCost)));
   }
 
