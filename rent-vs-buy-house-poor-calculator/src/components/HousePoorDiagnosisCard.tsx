@@ -125,7 +125,11 @@ export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ 
           <div className="text-xl font-extrabold font-mono text-emerald-400">
             {fmt(analysis.monthlyNetTakeHome)}
           </div>
-          <span className="text-[10px] text-slate-400 block">Liquid cash in hand per month</span>
+          <span className="text-[10px] text-slate-400 block">
+            {analysis.monthlyRsuNet > 0
+              ? `${fmt(analysis.baseMonthlyNetTakeHome)} base + ${fmt(analysis.monthlyRsuNet)} RSU net`
+              : 'Liquid cash in hand per month'}
+          </span>
         </div>
 
         {/* Total Monthly Obligation Cost */}
@@ -140,9 +144,26 @@ export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ 
           <div className="text-xl font-extrabold font-mono text-rose-400">
             {fmt(analysis.monthlyBuyHousingCost)} <span className="text-xs text-slate-400 font-normal">/mo</span>
           </div>
-          <span className="text-[10px] text-slate-400 block">
-            {analysis.housingNetPercentBuy.toFixed(1)}% of your Net Take-Home Pay
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[10px] text-slate-400">
+              {analysis.housingNetPercentBuy.toFixed(1)}% of Net Pay
+            </span>
+            <span
+              className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${
+                analysis.housingRiskTier === 'comfortable'
+                  ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60'
+                  : analysis.housingRiskTier === 'hcol_stretch'
+                  ? 'bg-amber-950 text-amber-300 border-amber-700/60'
+                  : 'bg-rose-950 text-rose-300 border-rose-700/60'
+              }`}
+            >
+              {analysis.housingRiskTier === 'comfortable'
+                ? 'Comfortable'
+                : analysis.housingRiskTier === 'hcol_stretch'
+                ? 'HCOL Stretch'
+                : 'House-Poor Risk'}
+            </span>
+          </div>
         </div>
 
         {/* Leftover Cash Buffer */}
@@ -170,6 +191,13 @@ export const HousePoorDiagnosisCard: React.FC<HousePoorDiagnosisCardProps> = ({ 
               ? `🚨 Below your $${bufferTarget}/mo target!`
               : '✓ Safe emergency cash buffer'}
           </span>
+          {analysis.monthlyRsuNet > 0 && (
+            <span className="text-[10px] block text-sky-300/90 pt-0.5 border-t border-slate-800/80">
+              {analysis.baseOnlyLeftoverCashBufferBuy >= 0
+                ? `✓ Base pay alone clears (${fmt(analysis.baseOnlyLeftoverCashBufferBuy)}/mo left without RSUs)`
+                : `⚠️ Relies on ${fmt(-analysis.baseOnlyLeftoverCashBufferBuy)}/mo of RSU net to clear`}
+            </span>
+          )}
         </div>
 
         {/* 4th Metric: Mode-specific comparison */}

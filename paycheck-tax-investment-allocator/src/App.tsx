@@ -59,6 +59,10 @@ const DEFAULT_INPUTS: UserFinancialInputs = {
   bonusPayPeriodNumber: 4,
   expectedYearlyPayIncreasePercent: 3,
 
+  // Annual RSU Equity Grant (Gross)
+  annualRsuGross: 0,
+  rsuVestSchedule: 'quarterly',
+
   dissectTaxesInSankey: false,
   taxYear: 2027,
 };
@@ -91,6 +95,7 @@ function sanitizePaycheckInputs(raw: unknown): UserFinancialInputs {
     annualBonusAmount: [0, 10000000],
     bonusPayPeriodNumber: [1, 26],
     expectedYearlyPayIncreasePercent: [0, 100],
+    annualRsuGross: [0, 10000000],
     taxYear: [2020, 2035],
   };
   for (const key of Object.keys(DEFAULT_INPUTS)) {
@@ -104,6 +109,9 @@ function sanitizePaycheckInputs(raw: unknown): UserFinancialInputs {
     } else if (typeof defVal === 'boolean' && typeof val === 'boolean') {
       out[key] = val;
     }
+  }
+  if (out.rsuVestSchedule !== 'monthly' && out.rsuVestSchedule !== 'quarterly') {
+    out.rsuVestSchedule = 'quarterly';
   }
   return out as UserFinancialInputs;
 }

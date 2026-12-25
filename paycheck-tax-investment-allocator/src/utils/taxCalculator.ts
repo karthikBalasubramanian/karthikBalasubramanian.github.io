@@ -1,10 +1,41 @@
-import { UserFinancialInputs, TaxBreakdownResult, StateTaxInfo, SankeyNodeData, SankeyLinkData, PayPeriodDetail, PaycheckScheduleResult } from '../types';
+import { UserFinancialInputs, TaxBreakdownResult, StateTaxInfo, SankeyNodeData, SankeyLinkData, PayPeriodDetail, PaycheckScheduleResult, RsuVestSchedule } from '../types';
 import { getTaxLimitsForYear, US_STATES } from '../data/taxRates';
 
 export const BIWEEKLY_PERIOD_MONTHS = [
   'Jan', 'Jan', 'Feb', 'Feb', 'Mar', 'Mar', 'Apr', 'Apr', 'May', 'May', 'Jun', 'Jun',
   'Jul', 'Jul', 'Aug', 'Aug', 'Sep', 'Sep', 'Oct', 'Oct', 'Nov', 'Nov', 'Dec', 'Dec', 'Dec', 'Dec',
 ] as const;
+
+export const QUARTERLY_RSU_VEST_PERIODS = [6, 12, 19, 25] as const;
+export const MONTHLY_RSU_VEST_PERIODS = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 25] as const;
+
+export function getRsuVestPeriods(schedule: RsuVestSchedule = 'quarterly'): readonly number[] {
+  return schedule === 'monthly' ? MONTHLY_RSU_VEST_PERIODS : QUARTERLY_RSU_VEST_PERIODS;
+}
+
+function getSupplementalStateTaxRate(
+  stateInfo: StateTaxInfo,
+  filingStatus: UserFinancialInputs['filingStatus']
+): number {
+  if (!stateInfo.hasStateTax) return 0;
+  if (stateInfo.type === 'flat' && stateInfo.flatRate) return stateInfo.flatRate;
+  if (stateInfo.code === 'CA') return 0.1023; // CA supplemental withholding rate
+  if (stateInfo.brackets) {
+    const bList = stateInfo.brackets[filingStatus === 'married' ? 'married' : 'single'];
+    return bList[bList.length - 1]?.rate || 0.06;
+  }
+  return 0.05;
+}
+
+/** IRS supplemental federal withholding: 22% up to $1M cumulative supplemental wages, 37% above $1M */
+function computeSupplementalFederalTax(amount: number, priorSupplementalWages = 0): number {
+  if (amount <= 0) return 0;
+  const millionThreshold = 1_000_000;
+  const remainingAt22 = Math.max(0, millionThreshold - priorSupplementalWages);
+  const at22 = Math.min(amount, remainingAt22);
+  const at37 = Math.max(0, amount - at22);
+  return at22 * 0.22 + at37 * 0.37;
+}
 
 export function getPayPeriodsCount(frequency: string): number {
   switch (frequency) {
@@ -299,23 +330,11 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
 
   const bonusTaxableGross = Math.max(0, grossAnnualBonus - bonus401kContribution - bonusHsaContribution);
 
-  // Bonus Federal Supplemental Tax (22% standard IRS supplemental rate)
-  const bonusFederalTax = bonusTaxableGross * 0.22;
+  // Bonus Federal Supplemental Tax (22% up to $1M, 37% above $1M)
+  const bonusFederalTax = computeSupplementalFederalTax(bonusTaxableGross, 0);
 
-  // Bonus State Tax (Supplemental state rate or flat rate, e.g., CA ~10.23% or flat rate)
-  let bonusStateTaxRate = 0.05; // default ~5% estimate
-  if (stateInfo.hasStateTax) {
-    if (stateInfo.type === 'flat' && stateInfo.flatRate) {
-      bonusStateTaxRate = stateInfo.flatRate;
-    } else if (stateInfo.code === 'CA') {
-      bonusStateTaxRate = 0.1023; // CA supplemental bonus rate
-    } else if (stateInfo.brackets) {
-      const bList = stateInfo.brackets[inputs.filingStatus === 'married' ? 'married' : 'single'];
-      bonusStateTaxRate = bList[bList.length - 1]?.rate || 0.06;
-    }
-  } else {
-    bonusStateTaxRate = 0;
-  }
+  // Bonus State Supplemental Tax
+  const bonusStateTaxRate = getSupplementalStateTaxRate(stateInfo, inputs.filingStatus);
   const bonusStateTax = bonusTaxableGross * bonusStateTaxRate;
 
   // Bonus FICA Tax (Social Security 6.2% up to cap, Medicare 1.45% + 0.9%)
@@ -339,7 +358,16 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
   // Bonus Net Take-Home (Lump Sum Check in Hand) = Gross Bonus - 401k - HSA - Taxes - ESPP
   const bonusNetTakeHome = Math.max(0, grossAnnualBonus - bonus401kContribution - bonusHsaContribution - bonusTotalTaxes - bonusEsppContribution);
 
-  const totalCombinedNetAnnual = netTakeHomePayAnnual + bonusNetTakeHome;
+  // 9. Annual RSU Equity Compensation (Gross -> Supplemental Taxing on Vest)
+  const annualRsuGross = Math.max(0, inputs.annualRsuGross || 0);
+  const rsuVestSchedule: RsuVestSchedule = inputs.rsuVestSchedule === 'monthly' ? 'monthly' : 'quarterly';
+  const rsuVestPeriods = getRsuVestPeriods(rsuVestSchedule);
+  const rsuVestCount = rsuVestPeriods.length;
+  const rsuGrossPerVest = annualRsuGross > 0 ? annualRsuGross / rsuVestCount : 0;
+
+  // Compute RSU taxes chronologically via the 26-paycheck schedule so YTD SS cap & Additional Medicare are exact
+  const rsuTaxSummary = { federal: 0, state: 0, fica: 0, sdi: 0 };
+
   const totalCombinedWealthInvestedAnnual =
     preTaxDeductionsAnnual +
     postTaxContributionsAnnual +
@@ -351,6 +379,27 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
 
   // Percentages relative to Gross Biweekly
   const pct = (val: number) => (grossBiweekly > 0 ? (val / grossBiweekly) * 100 : 0);
+
+  const schedule = generatePaycheckSchedule(
+    inputs,
+    {
+      grossAnnualBonus,
+      bonusFederalTax,
+      bonusStateTax,
+      netTakeHomePayBiweekly,
+    },
+    rsuTaxSummary
+  );
+
+  const rsuFederalTax = rsuTaxSummary.federal;
+  const rsuStateTax = rsuTaxSummary.state;
+  const rsuFicaTax = rsuTaxSummary.fica;
+  const rsuSdiTax = rsuTaxSummary.sdi;
+  const rsuTotalTaxes = rsuFederalTax + rsuStateTax + rsuFicaTax + rsuSdiTax;
+  const rsuNetAnnual = schedule.totalRsuNetAnnual;
+  const rsuNetPerVest = rsuVestCount > 0 ? rsuNetAnnual / rsuVestCount : 0;
+  const rsuNetMonthlyAvg = rsuNetAnnual / 12;
+  const totalCombinedNetAnnual = netTakeHomePayAnnual + bonusNetTakeHome + rsuNetAnnual;
 
   return {
     payPeriodsPerYear: 26,
@@ -417,6 +466,21 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
     bonusFicaTax,
     bonusTotalTaxes,
     bonusNetTakeHome,
+
+    // Annual RSU Breakdown
+    annualRsuGross,
+    rsuVestSchedule,
+    rsuVestCount,
+    rsuGrossPerVest,
+    rsuFederalTax,
+    rsuStateTax,
+    rsuFicaTax,
+    rsuSdiTax,
+    rsuTotalTaxes,
+    rsuNetAnnual,
+    rsuNetPerVest,
+    rsuNetMonthlyAvg,
+
     totalCombinedNetAnnual,
     totalCombinedWealthInvestedAnnual,
 
@@ -433,83 +497,19 @@ export function calculatePaycheckTaxBreakdown(inputs: UserFinancialInputs): TaxB
       sdi: pct(sdiBiweekly),
     },
 
-    schedule: generatePaycheckSchedule(inputs, {
-      payPeriodsPerYear: 26,
-      grossAnnual,
-      grossBiweekly,
-      companyMatchBiweekly,
-      companyMatchAnnual,
-      employee401kPercent,
-      total401kAccumulationBiweekly,
-      total401kAccumulationAnnual,
-      preTax401kBiweekly,
-      hsaBiweekly,
-      employerHsaBiweekly,
-      employerHsaAnnual,
-      fsaBiweekly,
-      preTaxDeductionsBiweekly,
-      preTaxDeductionsAnnual,
-      taxableGrossBiweekly,
-      taxableGrossAnnual,
-      federalTaxBiweekly,
-      federalTaxAnnual,
-      stateTaxBiweekly,
-      stateTaxAnnual,
-      socialSecurityBiweekly,
-      socialSecurityAnnual,
-      medicareBiweekly,
-      medicareAnnual,
-      sdiBiweekly,
-      sdiAnnual,
-      totalTaxesBiweekly,
-      totalTaxesAnnual,
-      roth401kBiweekly,
-      iraBiweekly,
-      rothIraBiweekly,
-      plan529Biweekly,
-      custodialAccountBiweekly,
-      trumpAccountBiweekly,
-      custodialIraBiweekly,
-      esppContributionBiweekly,
-      esppDiscountGainBiweekly,
-      postTaxContributionsBiweekly,
-      postTaxContributionsAnnual,
-      netTakeHomePayBiweekly,
-      netTakeHomePayAnnual,
-      netTakeHomeAfterPostTaxBiweekly,
-      netTakeHomeAfterPostTaxAnnual,
-      grossAnnualBonus,
-      grossTotalAnnualWithBonus,
-      bonus401kContribution,
-      bonusHsaContribution,
-      bonusEsppContribution,
-      bonusCompanyMatch,
-      bonusTaxableGross,
-      bonusFederalTax,
-      bonusStateTax,
-      bonusFicaTax,
-      bonusTotalTaxes,
-      bonusNetTakeHome,
-      totalCombinedNetAnnual,
-      totalCombinedWealthInvestedAnnual,
-      percentages: {
-        preTax: pct(preTaxDeductionsBiweekly),
-        taxes: pct(totalTaxesBiweekly),
-        postTax: pct(postTaxContributionsBiweekly),
-        takeHome: pct(netTakeHomePayBiweekly),
-        federalTax: pct(federalTaxBiweekly),
-        stateTax: pct(stateTaxBiweekly),
-        socialSecurity: pct(socialSecurityBiweekly),
-        medicare: pct(medicareBiweekly),
-        sdi: pct(sdiBiweekly),
-      },
-    }),
+    schedule,
   };
 }
 
 export function generatePaycheckSchedule(
   inputs: UserFinancialInputs,
-  taxResultWithoutSchedule: Omit<TaxBreakdownResult, 'schedule'>
+  taxResultWithoutSchedule: {
+    grossAnnualBonus: number;
+    bonusFederalTax: number;
+    bonusStateTax: number;
+    netTakeHomePayBiweekly: number;
+  },
+  rsuTaxOut?: { federal: number; state: number; fica: number; sdi: number }
 ): PaycheckScheduleResult {
   const taxLimits = getTaxLimitsForYear(inputs.taxYear || 2027);
   const payPeriods = getPayPeriodsCount(inputs.payFrequency);
@@ -553,6 +553,13 @@ export function generatePaycheckSchedule(
   let ytdSocialSecurityWages = 0;
   let ytdMatchComp = 0;
   let ytdSdiWages = 0;
+  let ytdSupplementalWages = 0;
+
+  const annualRsuGross = Math.max(0, inputs.annualRsuGross || 0);
+  const rsuVestSchedule: RsuVestSchedule = inputs.rsuVestSchedule === 'monthly' ? 'monthly' : 'quarterly';
+  const rsuVestPeriodSet = new Set<number>(annualRsuGross > 0 ? getRsuVestPeriods(rsuVestSchedule) : []);
+  const rsuGrossPerVest = annualRsuGross > 0 ? annualRsuGross / rsuVestPeriodSet.size : 0;
+  const supplementalStateRate = getSupplementalStateTaxRate(stateInfo, inputs.filingStatus);
 
   let maxOutPayPeriod401k: number | null = null;
   let maxOutPayPeriodHsa: number | null = null;
@@ -560,11 +567,13 @@ export function generatePaycheckSchedule(
 
   for (let p = 1; p <= 26; p++) {
     const isBonusPeriod = (p === bonusPeriodNumber);
+    const isRsuVestPeriod = rsuVestPeriodSet.has(p);
     const isPostRaisePeriod = hasRaise && (p > bonusPeriodNumber);
     const isRaiseStartPeriod = hasRaise && (p === bonusPeriodNumber + 1);
     const grossSalary = isPostRaisePeriod ? postRaiseGrossBiweekly : preRaiseGrossBiweekly;
     const grossBonus = isBonusPeriod ? taxResultWithoutSchedule.grossAnnualBonus : 0;
-    const totalGross = grossSalary + grossBonus;
+    const grossRsu = isRsuVestPeriod ? rsuGrossPerVest : 0;
+    const totalGross = grossSalary + grossBonus + grossRsu;
 
     // 1. Employee 401(k) Deferral (percentage elections scale automatically with raised salary)
     const remaining401kCap = Math.max(0, max401kAnnual - ytd401kEmployee);
@@ -623,40 +632,65 @@ export function generatePaycheckSchedule(
     const ficaTaxableGross = Math.max(0, totalGross - hsa - fsa); // FICA & SDI Base (401k does NOT lower FICA)
 
     // 5. Taxes for Pay Period (IRS Payroll Withholding & FICA Rules)
+    // Split base+bonus FICA vs marginal RSU FICA so RSU net cash is exact
+    const baseAndBonusFicaWages = Math.max(0, grossSalary + grossBonus - hsa - fsa);
     const remainingSSCap = Math.max(0, taxLimits.SOCIAL_SECURITY_WAGE_CAP - ytdSocialSecurityWages);
-    const ssSubject = Math.min(ficaTaxableGross, remainingSSCap);
-    const socialSecurity = ssSubject * taxLimits.SOCIAL_SECURITY_RATE;
+    const baseBonusSSSubject = Math.min(baseAndBonusFicaWages, remainingSSCap);
+    const rsuSSSubject = Math.min(grossRsu, Math.max(0, remainingSSCap - baseBonusSSSubject));
+    const socialSecurity = (baseBonusSSSubject + rsuSSSubject) * taxLimits.SOCIAL_SECURITY_RATE;
+    const rsuSS = rsuSSSubject * taxLimits.SOCIAL_SECURITY_RATE;
 
     if (ytdSocialSecurityWages < taxLimits.SOCIAL_SECURITY_WAGE_CAP && (ytdSocialSecurityWages + ficaTaxableGross >= taxLimits.SOCIAL_SECURITY_WAGE_CAP)) {
       maxOutPayPeriodSS = p;
     }
     const prevYtdFica = ytdSocialSecurityWages;
+    const afterBaseBonusFica = prevYtdFica + baseAndBonusFicaWages;
     ytdSocialSecurityWages += ficaTaxableGross;
     const isSocialSecurityCapHit = (ytdSocialSecurityWages >= taxLimits.SOCIAL_SECURITY_WAGE_CAP);
 
-    let medicare = ficaTaxableGross * taxLimits.MEDICARE_RATE;
-    if (ytdSocialSecurityWages > addMedicareThreshold) {
-      const addMedWages = Math.max(0, ytdSocialSecurityWages - Math.max(prevYtdFica, addMedicareThreshold));
-      medicare += addMedWages * taxLimits.ADDITIONAL_MEDICARE_RATE;
+    let baseBonusMedicare = baseAndBonusFicaWages * taxLimits.MEDICARE_RATE;
+    if (afterBaseBonusFica > addMedicareThreshold) {
+      baseBonusMedicare += Math.max(0, afterBaseBonusFica - Math.max(prevYtdFica, addMedicareThreshold)) * taxLimits.ADDITIONAL_MEDICARE_RATE;
     }
+    let rsuMedicare = grossRsu * taxLimits.MEDICARE_RATE;
+    if (ytdSocialSecurityWages > addMedicareThreshold) {
+      rsuMedicare += Math.max(0, ytdSocialSecurityWages - Math.max(afterBaseBonusFica, addMedicareThreshold)) * taxLimits.ADDITIONAL_MEDICARE_RATE;
+    }
+    const medicare = baseBonusMedicare + rsuMedicare;
 
-    let sdi = 0;
+    let baseBonusSdi = 0;
+    let rsuSdi = 0;
     if (stateInfo.hasSDI) {
-      const sdiSubject = stateInfo.sdiMaxWage
-        ? Math.min(ficaTaxableGross, Math.max(0, stateInfo.sdiMaxWage - ytdSdiWages))
-        : ficaTaxableGross;
-      sdi = sdiSubject * stateInfo.sdiRate;
+      const remSdiCap = stateInfo.sdiMaxWage ? Math.max(0, stateInfo.sdiMaxWage - ytdSdiWages) : Infinity;
+      const baseBonusSdiSubject = Math.min(baseAndBonusFicaWages, remSdiCap);
+      const rsuSdiSubject = Math.min(grossRsu, Math.max(0, remSdiCap - baseBonusSdiSubject));
+      baseBonusSdi = baseBonusSdiSubject * stateInfo.sdiRate;
+      rsuSdi = rsuSdiSubject * stateInfo.sdiRate;
       ytdSdiWages += ficaTaxableGross;
     }
+    const sdi = baseBonusSdi + rsuSdi;
 
-    // Annualized payroll withholding on regular salary (adjusts automatically for mid-year raise & 401k/HSA cap-outs)
+    // Annualized payroll withholding on regular salary + supplemental withholding on bonus & RSU vest
     const fedSalaryTax = computeAnnualFederalTax(salaryTaxableGross * 26, inputs.filingStatus, taxLimits) / 26;
     const fedBonusTax = isBonusPeriod ? taxResultWithoutSchedule.bonusFederalTax : 0;
-    const federalTax = fedSalaryTax + fedBonusTax;
+    if (isBonusPeriod) ytdSupplementalWages += grossBonus;
+    const fedRsuTax = grossRsu > 0 ? computeSupplementalFederalTax(grossRsu, ytdSupplementalWages) : 0;
+    if (grossRsu > 0) ytdSupplementalWages += grossRsu;
+    const federalTax = fedSalaryTax + fedBonusTax + fedRsuTax;
 
     const stateSalaryTax = computeAnnualStateTax(salaryTaxableGross * 26, inputs.filingStatus, stateInfo) / 26;
     const stateBonusTax = isBonusPeriod ? taxResultWithoutSchedule.bonusStateTax : 0;
-    const stateTax = stateSalaryTax + stateBonusTax;
+    const stateRsuTax = grossRsu * supplementalStateRate;
+    const stateTax = stateSalaryTax + stateBonusTax + stateRsuTax;
+
+    const rsuTotalPeriodTax = fedRsuTax + stateRsuTax + rsuSS + rsuMedicare + rsuSdi;
+    const rsuNetTakeHome = Math.max(0, grossRsu - rsuTotalPeriodTax);
+    if (rsuTaxOut && grossRsu > 0) {
+      rsuTaxOut.federal += fedRsuTax;
+      rsuTaxOut.state += stateRsuTax;
+      rsuTaxOut.fica += rsuSS + rsuMedicare;
+      rsuTaxOut.sdi += rsuSdi;
+    }
 
     const totalTaxes = federalTax + stateTax + socialSecurity + medicare + sdi;
 
@@ -680,16 +714,19 @@ export function generatePaycheckSchedule(
     ytdGross += totalGross;
 
     const monthLabel = BIWEEKLY_PERIOD_MONTHS[p - 1] || 'Dec';
-    const label = `Paycheck #${p} (${monthLabel})${isBonusPeriod ? ' [BONUS]' : ''}`;
+    const tags = [isBonusPeriod ? 'BONUS' : '', isRsuVestPeriod ? 'RSU' : ''].filter(Boolean);
+    const label = `Paycheck #${p} (${monthLabel})${tags.length ? ` [${tags.join(' + ')}]` : ''}`;
 
     periods.push({
       periodNumber: p,
       label,
       isBonusPeriod,
+      isRsuVestPeriod,
       isPostRaisePeriod,
       isRaiseStartPeriod,
       grossSalary,
       grossBonus,
+      grossRsu,
       totalGross,
       employee401k,
       employerMatch,
@@ -714,6 +751,7 @@ export function generatePaycheckSchedule(
       totalPostTax,
       netTakeHomePay,
       netTakeHomeAfterPostTax,
+      rsuNetTakeHome,
       ytdGross,
       ytd401kEmployee,
       ytdHsaTotal,
@@ -730,18 +768,20 @@ export function generatePaycheckSchedule(
 
   const earlyBase = earlyPreRaise.length > 0 ? earlyPreRaise : earlyAny;
   const earlyPhaseNetBiweekly = earlyBase.length > 0
-    ? earlyBase.reduce((sum, p) => sum + p.netTakeHomePay, 0) / earlyBase.length
+    ? earlyBase.reduce((sum, p) => sum + (p.netTakeHomePay - p.rsuNetTakeHome), 0) / earlyBase.length
     : taxResultWithoutSchedule.netTakeHomePayBiweekly;
 
   const postRaisePhaseNetBiweekly = hasRaise && postRaisePreCap.length > 0
-    ? postRaisePreCap.reduce((sum, p) => sum + p.netTakeHomePay, 0) / postRaisePreCap.length
+    ? postRaisePreCap.reduce((sum, p) => sum + (p.netTakeHomePay - p.rsuNetTakeHome), 0) / postRaisePreCap.length
     : null;
 
   const latePhaseNetBiweekly = lateNonBonus.length > 0
-    ? lateNonBonus.reduce((sum, p) => sum + p.netTakeHomePay, 0) / lateNonBonus.length
+    ? lateNonBonus.reduce((sum, p) => sum + (p.netTakeHomePay - p.rsuNetTakeHome), 0) / lateNonBonus.length
     : (postRaisePhaseNetBiweekly ?? earlyPhaseNetBiweekly);
 
   const totalNetTakeHomeAnnual = periods.reduce((sum, p) => sum + p.netTakeHomePay, 0);
+  const totalRsuNetAnnual = periods.reduce((sum, p) => sum + p.rsuNetTakeHome, 0);
+  const totalNetTakeHomeWithoutRsuAnnual = Math.max(0, totalNetTakeHomeAnnual - totalRsuNetAnnual);
   const totalGrossAnnual = periods.reduce((sum, p) => sum + p.totalGross, 0);
   const annualRaiseGain = hasRaise ? (26 - bonusPeriodNumber) * (postRaiseGrossBiweekly - preRaiseGrossBiweekly) : 0;
 
@@ -753,6 +793,8 @@ export function generatePaycheckSchedule(
     postRaiseGrossBiweekly,
     annualRaiseGain,
     totalNetTakeHomeAnnual,
+    totalNetTakeHomeWithoutRsuAnnual,
+    totalRsuNetAnnual,
     totalGrossAnnual,
     earlyPhaseNetBiweekly,
     postRaisePhaseNetBiweekly,

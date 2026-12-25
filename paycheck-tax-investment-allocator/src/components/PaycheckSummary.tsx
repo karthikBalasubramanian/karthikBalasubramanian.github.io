@@ -1,6 +1,6 @@
 import React from 'react';
 import { UserFinancialInputs, TaxBreakdownResult } from '../types';
-import { DollarSign, CheckCircle2, TrendingUp, Landmark, Shield, Wallet, ArrowDownRight, Sparkles } from 'lucide-react';
+import { DollarSign, CheckCircle2, TrendingUp, Landmark, Shield, Wallet, ArrowDownRight, Sparkles, Layers } from 'lucide-react';
 
 interface PaycheckSummaryProps {
   inputs: UserFinancialInputs;
@@ -74,6 +74,12 @@ export const PaycheckSummary: React.FC<PaycheckSummaryProps> = ({ inputs, taxRes
             <span className="text-emerald-300 font-bold font-mono">${monthlyNetAverage.toLocaleString()}/mo avg</span>
             <span className="font-mono text-slate-400">${annualNetTotal.toLocaleString()}/yr</span>
           </div>
+          {taxResult.rsuNetAnnual > 0 && (
+            <div className="text-[10px] text-sky-300 font-mono flex items-center justify-between">
+              <span>Includes RSU Net:</span>
+              <span className="font-bold">+${Math.round(taxResult.rsuNetMonthlyAvg).toLocaleString()}/mo</span>
+            </div>
+          )}
 
           {taxResult.postTaxContributionsBiweekly > 0 ? (
             <div className="mt-1.5 pt-1.5 border-t border-green-900/60 text-xs text-slate-300 flex items-center justify-between font-mono bg-emerald-950/50 -mx-4 -mb-4 p-2.5">
@@ -262,7 +268,7 @@ export const PaycheckSummary: React.FC<PaycheckSummaryProps> = ({ inputs, taxRes
                 ${Math.round(taxResult.totalCombinedNetAnnual).toLocaleString()} / yr
               </div>
               <span className="text-[10px] text-indigo-300 block">
-                Base Net + Bonus Net
+                {taxResult.rsuNetAnnual > 0 ? 'Base + Bonus + RSU Net' : 'Base Net + Bonus Net'}
               </span>
             </div>
           </div>
@@ -272,6 +278,76 @@ export const PaycheckSummary: React.FC<PaycheckSummaryProps> = ({ inputs, taxRes
               + Employer Bonus 401(k) Match (+${Math.round(taxResult.bonusCompanyMatch).toLocaleString()}) is deposited directly into your 401(k) retirement account.
             </p>
           )}
+        </div>
+      )}
+
+      {/* Annual RSU Equity Vesting Breakdown Card */}
+      {taxResult.annualRsuGross > 0 && (
+        <div className="bg-gradient-to-r from-slate-950 via-sky-950/30 to-slate-950 border border-sky-600/40 rounded-xl p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-sky-900/40 pb-2.5">
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 rounded-lg bg-sky-900/60 text-sky-300 border border-sky-600/50">
+                <Layers className="w-4.5 h-4.5" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-sky-200 uppercase tracking-wider">
+                  Annual RSU Equity Vesting Breakdown ({taxResult.rsuVestSchedule === 'monthly' ? 'Monthly • 12×/yr' : 'Quarterly • 4×/yr'})
+                </h4>
+                <p className="text-[11px] text-slate-300">
+                  Taxed on each vest as IRS Supplemental Wages (22% Fed up to $1M + State + FICA/SDI; no 401k/ESPP withheld)
+                </p>
+              </div>
+            </div>
+
+            <div className="text-right">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Gross RSU / Year</span>
+              <span className="text-base font-black font-mono text-sky-300">
+                +${Math.round(taxResult.annualRsuGross).toLocaleString()} / year
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="bg-slate-900/80 border border-slate-800 p-2.5 rounded-lg space-y-1">
+              <span className="text-[10px] text-sky-300 block font-semibold">Gross Per Vest ({taxResult.rsuVestCount}×)</span>
+              <div className="font-mono font-bold text-sky-200 text-sm">
+                ${Math.round(taxResult.rsuGrossPerVest).toLocaleString()}
+              </div>
+              <span className="text-[10px] text-slate-400 block">
+                Before sell-to-cover withholding
+              </span>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 p-2.5 rounded-lg space-y-1">
+              <span className="text-[10px] text-rose-300 block font-semibold">Total RSU Taxes</span>
+              <div className="font-mono font-bold text-rose-400 text-sm">
+                -${Math.round(taxResult.rsuTotalTaxes).toLocaleString()}
+              </div>
+              <span className="text-[10px] text-rose-300/80 block">
+                ~{Math.round((taxResult.rsuTotalTaxes / (taxResult.annualRsuGross || 1)) * 100)}% effective (Fed ${Math.round(taxResult.rsuFederalTax).toLocaleString()} + State/FICA)
+              </span>
+            </div>
+
+            <div className="bg-emerald-950/70 border border-emerald-700/60 p-2.5 rounded-lg space-y-1">
+              <span className="text-[10px] text-emerald-300 block font-bold uppercase tracking-wider">Net RSU Take-Home</span>
+              <div className="font-mono font-black text-green-300 text-base">
+                +${Math.round(taxResult.rsuNetAnnual).toLocaleString()} / yr
+              </div>
+              <span className="text-[10px] text-emerald-200 block">
+                +${Math.round(taxResult.rsuNetPerVest).toLocaleString()} net per vest
+              </span>
+            </div>
+
+            <div className="bg-indigo-950/70 border border-indigo-700/60 p-2.5 rounded-lg space-y-1">
+              <span className="text-[10px] text-indigo-300 block font-bold uppercase tracking-wider">Monthly Net Boost</span>
+              <div className="font-mono font-black text-indigo-200 text-base">
+                +${Math.round(taxResult.rsuNetMonthlyAvg).toLocaleString()} / mo
+              </div>
+              <span className="text-[10px] text-indigo-300 block">
+                Carried forward to Step 2
+              </span>
+            </div>
+          </div>
         </div>
       )}
 

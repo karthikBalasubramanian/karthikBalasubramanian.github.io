@@ -25,17 +25,16 @@ export function sumLifestyleExpenses(l: LifestyleExpenses): number {
 }
 
 /**
- * Single source of truth for the maximum safe monthly housing PITI:
- * must preserve the user's rainy-day buffer AND stay at or below 45% of net take-home pay (house-poor guardrail).
+ * Single source of truth for the maximum cashflow-safe monthly housing PITI:
+ * based on actual liquid cashflow after lifestyle expenses and rainy-day buffer
+ * (concentration risk is reported separately via housingRiskTier rather than hard-clamped).
  */
 export function getSafeHousingPitiCap(
   monthlyNetTakeHome: number,
   totalLifestyle: number,
   rainyDayBuffer: number
 ): number {
-  const cashflowCap = Math.max(0, monthlyNetTakeHome - totalLifestyle - rainyDayBuffer);
-  const housePoorCap = monthlyNetTakeHome * 0.45;
-  return Math.min(cashflowCap, housePoorCap);
+  return Math.max(0, monthlyNetTakeHome - totalLifestyle - rainyDayBuffer);
 }
 
 export function calcMonthlyPayment(principal: number, annualRatePct: number, termYears: number): number {
@@ -343,8 +342,22 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
 
   const leftoverCashBufferBuy = surplusCashBeforeHousing - monthlyBuyHousingCost;
   const housingNetPercentBuy = monthlyNetTakeHome > 0 ? (monthlyBuyHousingCost / monthlyNetTakeHome) * 100 : 0;
-  const isHousePoorBuy = leftoverCashBufferBuy < rainyDayBufferTarget || housingNetPercentBuy > 45;
-  const isReadyToBuyToday = !isHousePoorBuy;
+  const monthlyRsuNet = Math.max(0, Math.min(monthlyNetTakeHome, Math.round(inputs.monthlyRsuNet || 0)));
+  const baseMonthlyNetTakeHome = Math.max(0, monthlyNetTakeHome - monthlyRsuNet);
+  const baseOnlyLeftoverCashBufferBuy = baseMonthlyNetTakeHome - totalLifestyleExpenses - monthlyBuyHousingCost;
+
+  // Separate Cashflow Affordability from Concentration Risk:
+  // - Comfortable: buffer met & <= 35% of net take-home
+  // - HCOL Stretch: buffer met & 35%–55% of net take-home (common in Bay Area / NYC)
+  // - House-Poor: below rainy-day buffer OR > 55% of net take-home
+  const housingRiskTier: 'comfortable' | 'hcol_stretch' | 'house_poor' =
+    leftoverCashBufferBuy < rainyDayBufferTarget || housingNetPercentBuy > 55
+      ? 'house_poor'
+      : housingNetPercentBuy > 35
+      ? 'hcol_stretch'
+      : 'comfortable';
+  const isHousePoorBuy = housingRiskTier === 'house_poor';
+  const isReadyToBuyToday = leftoverCashBufferBuy >= rainyDayBufferTarget;
 
   // 3. Baseline Housing (Renting / Before Purchase) Buffer
   const leftoverCashBufferRent = surplusCashBeforeHousing - monthlyRentHousingCost;
@@ -744,6 +757,10 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
     leftoverCashBufferBuy,
     housingNetPercentBuy,
     isHousePoorBuy,
+    housingRiskTier,
+    monthlyRsuNet,
+    baseMonthlyNetTakeHome,
+    baseOnlyLeftoverCashBufferBuy,
     monthlyRentHousingCost,
     leftoverCashBufferRent,
     housingNetPercentRent,

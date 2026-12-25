@@ -91,7 +91,7 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
               )}
             </div>
             <p className="text-xs text-slate-300">
-              Matched to your <strong className="text-white">{targetSqFt.toLocaleString()} sqft ({inputs.targetBeds}bd/{inputs.targetBaths}ba)</strong> target within a safe <strong className="text-emerald-300 font-mono">{fmt(maxSafePiti)}/mo</strong> budget (≤45% of net pay, preserving your rainy-day cushion).
+              Matched to your <strong className="text-white">{targetSqFt.toLocaleString()} sqft ({inputs.targetBeds}bd/{inputs.targetBaths}ba)</strong> target within your <strong className="text-emerald-300 font-mono">{fmt(maxSafePiti)}/mo</strong> cashflow-safe budget (preserving your rainy-day cushion).
             </p>
           </div>
         </div>

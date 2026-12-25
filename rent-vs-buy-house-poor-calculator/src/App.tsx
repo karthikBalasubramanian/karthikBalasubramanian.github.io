@@ -19,6 +19,7 @@ const STORAGE_KEY = 'kb_rent_vs_buy_v1';
 
 const DEFAULT_HOUSING_INPUTS: UserHousingInputs = {
   monthlyTakeHome: 9048, // Default $9,048/mo net cash
+  monthlyRsuNet: 0,
   payFrequency: 'biweekly',
   state: 'CA',
 
@@ -111,6 +112,7 @@ function sanitizeObject<T extends Record<string, any>>(
 
 const HOUSING_RANGES: Partial<Record<keyof UserHousingInputs, [number, number]>> = {
   monthlyTakeHome: [0, 1000000],
+  monthlyRsuNet: [0, 1000000],
   currentRent: [0, 100000],
   targetBeds: [0, 20],
   targetBaths: [0, 20],
@@ -193,14 +195,19 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const monthlyNetParam = params.get('monthlyNet') || params.get('net');
+    const rsuMonthlyNetParam = params.get('rsuMonthlyNet');
     const stateParam = params.get('state');
 
     if (monthlyNetParam) {
       const parsedNet = parseFloat(monthlyNetParam);
+      const parsedRsu = rsuMonthlyNetParam ? parseFloat(rsuMonthlyNetParam) : 0;
       if (!isNaN(parsedNet) && parsedNet > 0) {
+        const roundedTotal = Math.round(parsedNet);
+        const roundedRsu = !isNaN(parsedRsu) && parsedRsu > 0 ? Math.min(roundedTotal, Math.round(parsedRsu)) : 0;
         setInputs((prev) => ({
           ...prev,
-          monthlyTakeHome: Math.round(parsedNet),
+          monthlyTakeHome: roundedTotal,
+          monthlyRsuNet: roundedRsu,
           state: stateParam ? stateParam.toUpperCase() : prev.state,
         }));
         setFromPaycheckApp(true);

@@ -9,11 +9,23 @@ interface Step2RentVsBuyCTAProps {
 
 export const Step2RentVsBuyCTA: React.FC<Step2RentVsBuyCTAProps> = ({ inputs, taxResult }) => {
   const annualNetTimeline = taxResult.schedule?.totalNetTakeHomeAnnual || (taxResult.netTakeHomePayBiweekly * 26);
+  const annualRsuNet = taxResult.schedule?.totalRsuNetAnnual || taxResult.rsuNetAnnual || 0;
+  const annualBaseNet = Math.max(0, annualNetTimeline - annualRsuNet);
   const monthlyNet = Math.round(annualNetTimeline / 12);
+  const baseMonthlyNet = Math.round(annualBaseNet / 12);
+  const rsuMonthlyNet = Math.round(annualRsuNet / 12);
   const fmt = (val: number) =>
     new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
-  const targetUrl = `/rent-vs-buy-house-poor-calculator/?monthlyNet=${monthlyNet}&state=${inputs.state}`;
+  const queryParams = new URLSearchParams({
+    monthlyNet: String(monthlyNet),
+    state: inputs.state,
+  });
+  if (rsuMonthlyNet > 0) {
+    queryParams.set('rsuMonthlyNet', String(rsuMonthlyNet));
+    queryParams.set('baseMonthlyNet', String(baseMonthlyNet));
+  }
+  const targetUrl = `/rent-vs-buy-house-poor-calculator/?${queryParams.toString()}`;
 
   return (
     <div className="bg-gradient-to-r from-rose-950/80 via-slate-900 to-indigo-950 border border-rose-500/50 rounded-2xl p-6 shadow-2xl text-slate-100 space-y-4">
@@ -37,7 +49,11 @@ export const Step2RentVsBuyCTA: React.FC<Step2RentVsBuyCTAProps> = ({ inputs, ta
             </h3>
 
             <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-              You have <strong className="text-emerald-400 font-mono">{fmt(monthlyNet)}/month</strong> in net take-home cash. Stress-test buying locally, renting while buying outside your city, or financing a major goal with our <strong className="text-rose-300">Big Purchase Affordability &amp; Lifestyle Planner</strong>!
+              You have <strong className="text-emerald-400 font-mono">{fmt(monthlyNet)}/month</strong> in net take-home cash
+              {rsuMonthlyNet > 0 && (
+                <> (<span className="text-slate-200 font-mono">{fmt(baseMonthlyNet)}</span> base/bonus + <span className="text-sky-300 font-mono">{fmt(rsuMonthlyNet)}</span> RSU net)</>
+              )}
+              . Stress-test buying locally, renting while buying outside your city, or financing a major goal with our <strong className="text-rose-300">Big Purchase Affordability &amp; Lifestyle Planner</strong>!
             </p>
           </div>
         </div>
