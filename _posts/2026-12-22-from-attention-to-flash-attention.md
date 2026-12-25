@@ -165,7 +165,11 @@ Click through the concrete 4-score example below to watch a bigger score in Tile
 
 ---
 
-## 4. Putting It Together in Pseudocode
+## 4. Putting It Together: Tile Traversal & Pseudocode
+
+Before reading the loop in code, watch how FlashAttention-2 traverses the matrices as tiles (adapted from Tri Dao's paper): **`Q`** sits on the left with each row tile `Q_i` assigned to a **different SM** (the **parallel outer loop**), while **`K^T`** sweeps left-to-right across the top and **`V`** sweeps top-to-bottom on the right (**sequentially inside that SM** as the **inner `j` loop**). Each virtual **`S_ij → P̃_ij`** tile is computed on-chip and immediately discarded, while **`O_i`** accumulates in FP32 registers on the far right. Try switching between `Q₀` and `Q₃` with **Causal: ON** to also see why bottom rows do far more work than top rows:
+
+<div class="fa-fig" data-scene="tile-traversal"></div>
 
 Combining tiling, online softmax, and Tensor Cores, here is the entire fused FlashAttention forward pass for one `Q_i` tile:
 
@@ -200,11 +204,15 @@ store_to_HBM(O, tile=i, O_i)
 
 *(During **training**, FlashAttention also stores one tiny $O(N)$ log-sum-exp vector per row—not the $O(N^2)$ matrix `P`—so the backward pass can recompute `S_ij` and `P_ij` on-chip with fast Tensor Cores instead of loading gigabytes from HBM.)*
 
-### What Changes—and What Doesn't
+### What FlashAttention Solves—and Where It Still Hits Limits
 
-- **Total FLOPs:** Still **`O(N² d)`** — FlashAttention computes the exact same matrix multiplies (`274.9 billion` FLOPs at `N = 4,096`), and training does slightly *more* FLOPs because of backward-pass recomputation.
-- **Peak HBM storage:** Drops from **`O(N²)`** (`2 GiB` of `S` and `P` at `N = 4,096`; **`128 GiB`** at `N = 32,768`) down to **`O(N)`** — `S` and `P` are never allocated in HBM at all.
-- **HBM traffic & arithmetic intensity:** Theoretically, FlashAttention reduces HBM traffic from $O(Nd + N^2)$ to $O(N^2 d^2 / M)$, where $M$ is the SM's on-chip SRAM size (so for typical head sizes like $d = 128$, the ratio $d^2 / M$ is small and HBM traffic shrinks dramatically). Eliminating those `(N, N)` HBM round-trips pushes arithmetic intensity sharply rightward on the Roofline—toward the compute-bound zone where our **989.4 TFLOP/s Tensor Cores** can stay busy.
+**What it solves (memory travel):**
+- **Peak HBM storage:** Drops from **`O(N²)`** (`2 GiB` of `S` and `P` at `N = 4,096`; **`128 GiB`** at `N = 32,768`) down to **`O(N · d)`**—just `Q, K, V, O` (`~1 KiB/token` per head at `d = 128` in `BF16`, so even `128K` tokens take `~128 MiB` per head and `1M` tokens take `~1 GiB`, while SRAM depends only on tile size).
+- **HBM traffic & arithmetic intensity:** Shrinks from $O(Nd + N^2)$ to $O(N^2 d^2 / M)$, where $M$ is the SM's on-chip SRAM size. Eliminating those `(N, N)` HBM round-trips pushes attention sharply rightward on the Roofline toward our **989.4 TFLOP/s Tensor Cores**.
+
+**Where it still hits limits:**
+1. **It fixes *memory travel*, not *compute*:** Total FLOPs are still **`O(N² d)`** (`274.9 billion` FLOPs at `N = 4,096`, and slightly more in training due to backward recomputation). Doubling $N$ still quadruples runtime—so at `128K–1M` tokens, you run into compute time (plus total multi-layer KV-cache HBM and 64-bit indexing past $2^{31}$ elements), not FlashAttention's SRAM limit.
+2. **Great for *training and prefill*, poor for *decoding*:** Look back at the Tri Dao tile diagram above: the **outer `i` loop** (`Q` tiles on the left) is distributed across SMs, while the **inner `j` loop** (`K^T` and `V`) runs sequentially inside each SM. During prefill (`N = 4,096` with `64`-row tiles), `64` tiles × `32` heads launches **`2,048` blocks**, easily saturating all **132 active H100 SMs**. During single-user decoding (only **1 new query token**), there is just **1 query tile** per head—launching `32` blocks and leaving **`100` SMs (`~76%` of the GPU) sitting idle** while those 32 SMs crawl sequentially through the `j` loop. Because online softmax is associative, the `j` loop does not strictly have to stay sequential in principle—decode-optimized attention kernels are something I plan to revisit once I've studied and implemented them myself. *(Even during causal prefill, bottom rows visit far more `j` tiles than top rows—compare `Q₀` vs. `Q₃` in the diagram above—so real kernels launch the heaviest bottom rows first to avoid a slow tail wave.)*
 
 ---
 

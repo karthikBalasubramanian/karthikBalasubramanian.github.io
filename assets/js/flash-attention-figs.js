@@ -100,6 +100,9 @@
       .fa-fig[data-scene="online-softmax"] .fa-fig-canvas-wrap {
         height: 365px;
       }
+      .fa-fig[data-scene="tile-traversal"] .fa-fig-canvas-wrap {
+        height: 405px;
+      }
       .fa-fig-canvas-wrap canvas {
         display: block;
         width: 100%;
@@ -1236,13 +1239,333 @@
   }
 
   /* =========================================================================
+   * Scene 5: Tri Dao–Style Tile Traversal Across Q, K^T, Virtual (S/P), V, O
+   * ========================================================================= */
+  function mountTileTraversal(root) {
+    const TILES = 4;
+    let activeI = 2; // Outer loop Q_i (default row 2 so causal skipping & past tiles both show)
+    let activeJ = 0; // Inner loop K_j^T, V_j
+    let causal = true;
+    let playing = true;
+    let timer = 0;
+
+    function maxJFor(i) {
+      return causal ? i : TILES - 1;
+    }
+
+    const controls = [
+      { id: 'q0', label: 'Q₀ (SM 0)' },
+      { id: 'q1', label: 'Q₁ (SM 1)' },
+      { id: 'q2', label: 'Q₂ (SM 2)' },
+      { id: 'q3', label: 'Q₃ (SM 3)' },
+      { id: 'causal', label: 'Causal: ON', variant: 'good' },
+      { id: 'play', label: 'Pause' }
+    ];
+
+    const { wrap, buttons, foot } = createShell(
+      root,
+      'FlashAttention-2 Tile Traversal: Outer Loop (Qᵢ) × Inner Loop (Kⱼᵀ, Vⱼ)',
+      controls,
+      ''
+    );
+
+    const { ctx, state } = setupCanvas(wrap);
+
+    function updateButtonsAndFoot() {
+      for (let r = 0; r < TILES; r++) {
+        buttons['q' + r].classList.toggle('active', activeI === r);
+      }
+      buttons.causal.textContent = causal ? 'Causal: ON' : 'Full (No Mask)';
+      buttons.causal.classList.toggle('active', causal);
+      buttons.play.textContent = playing ? 'Pause' : 'Play';
+      buttons.play.classList.toggle('active', !playing);
+
+      const maxJ = maxJFor(activeI);
+      const totalSteps = maxJ + 1;
+      const skipped = causal ? TILES - 1 - activeI : 0;
+      foot.innerHTML =
+        `<strong>SM ${activeI} owns Q<sub>${activeI}</sub> &amp; O<sub>${activeI}</sub></strong> — ` +
+        `Inner step <strong>j = ${activeJ}</strong> (${activeJ + 1}/${totalSteps}): ` +
+        `streams <strong>K<sub>${activeJ}</sub><sup>T</sup></strong> &amp; <strong>V<sub>${activeJ}</sub></strong> from HBM, ` +
+        `computes <strong>S<sub>${activeI},${activeJ}</sub> → P̃<sub>${activeI},${activeJ}</sub></strong> on-chip, ` +
+        `accumulates into <strong>O<sub>${activeI}</sub></strong> in FP32 registers, and discards S<sub>${activeI},${activeJ}</sub> immediately.` +
+        (skipped > 0 ? ` <em>(${skipped} future tile${skipped > 1 ? 's' : ''} skipped via causal mask.)</em>` : '');
+    }
+
+    for (let r = 0; r < TILES; r++) {
+      buttons['q' + r].addEventListener('click', () => {
+        activeI = r;
+        activeJ = 0;
+        timer = 0;
+        updateButtonsAndFoot();
+      });
+    }
+    buttons.causal.addEventListener('click', () => {
+      causal = !causal;
+      if (activeJ > maxJFor(activeI)) activeJ = 0;
+      timer = 0;
+      updateButtonsAndFoot();
+    });
+    buttons.play.addEventListener('click', () => {
+      playing = !playing;
+      updateButtonsAndFoot();
+    });
+
+    updateButtonsAndFoot();
+
+    function draw(dt) {
+      if (playing) {
+        timer += dt;
+        if (timer >= 1.55) {
+          timer = 0;
+          const maxJ = maxJFor(activeI);
+          activeJ = activeJ >= maxJ ? 0 : activeJ + 1;
+          updateButtonsAndFoot();
+        }
+      }
+
+      const dark = isDarkTheme();
+      const c = palette(dark);
+      const { w, h } = state;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Responsive layout geometry:
+      // [ Q (left) ]  ->  [ K^T (top) / Virtual S,P (4x4 grid) ]  ->  [ V (right-mid) ]  ->  [ O (far right) ]
+      const padX = Math.max(14, Math.min(28, w * 0.03));
+      const topY = 26;
+      const gap = Math.max(14, Math.min(28, w * 0.032));
+
+      const qW = Math.max(54, Math.min(82, w * 0.11));
+      const vW = qW;
+      const oW = qW;
+      const ktH = 54;
+      const gridAvailW = w - padX * 2 - qW - vW - oW - gap * 3;
+      const gridAvailH = h - topY - ktH - 42;
+      const gridSize = Math.max(148, Math.min(248, gridAvailW, gridAvailH));
+      const totalUsedW = qW + vW + oW + gridSize + gap * 3;
+      const startX = Math.round((w - totalUsedW) / 2);
+
+      const qX = startX;
+      const gridX = qX + qW + gap;
+      const vX = gridX + gridSize + gap;
+      const oX = vX + vW + gap;
+
+      const ktY = topY + 14;
+      const gridY = ktY + ktH + 22;
+      const cell = gridSize / TILES;
+      const cellPad = 3;
+
+      // Section labels
+      ctx.textAlign = 'center';
+      ctx.font = '700 11.5px Inter, system-ui, sans-serif';
+
+      ctx.fillStyle = c.cyan;
+      ctx.fillText('Q (N × d)', qX + qW / 2, gridY - 9);
+
+      ctx.fillStyle = c.amber;
+      ctx.fillText('Kᵀ (d × N) — streams left → right (inner loop j)', gridX + gridSize / 2, ktY - 7);
+
+      ctx.fillStyle = c.amber;
+      ctx.fillText('V (N × d)', vX + vW / 2, gridY - 9);
+
+      ctx.fillStyle = c.emerald;
+      ctx.fillText('O (N × d)', oX + oW / 2, gridY - 9);
+
+      // 1. Draw K^T (Top Row, 4 column tiles)
+      for (let col = 0; col < TILES; col++) {
+        const x = gridX + col * cell + cellPad;
+        const y = ktY;
+        const cw = cell - cellPad * 2;
+        const isAct = col === activeJ;
+        const isSkipped = causal && col > activeI;
+
+        roundRect(ctx, x, y, cw, ktH, 6);
+        ctx.fillStyle = isAct ? c.amberSoft : isSkipped ? c.subtle : c.panel;
+        ctx.fill();
+        ctx.lineWidth = isAct ? 2.2 : 1;
+        ctx.strokeStyle = isAct ? c.amber : c.panelBorder;
+        ctx.stroke();
+
+        ctx.fillStyle = isAct ? c.amber : isSkipped ? c.muted : c.text;
+        ctx.font = isAct ? '700 12px Inter, system-ui, sans-serif' : '600 11px Inter, system-ui, sans-serif';
+        ctx.fillText(`K${col}ᵀ`, x + cw / 2, y + ktH / 2 + 4);
+      }
+
+      // 2. Draw Q (Left Column, 4 row tiles)
+      for (let row = 0; row < TILES; row++) {
+        const x = qX;
+        const y = gridY + row * cell + cellPad;
+        const ch = cell - cellPad * 2;
+        const isAct = row === activeI;
+
+        roundRect(ctx, x, y, qW, ch, 6);
+        ctx.fillStyle = isAct ? c.cyanSoft : c.panel;
+        ctx.fill();
+        ctx.lineWidth = isAct ? 2.2 : 1;
+        ctx.strokeStyle = isAct ? c.cyan : c.panelBorder;
+        ctx.stroke();
+
+        ctx.fillStyle = isAct ? c.cyan : c.text;
+        ctx.font = isAct ? '700 12px Inter, system-ui, sans-serif' : '600 11px Inter, system-ui, sans-serif';
+        ctx.fillText(`Q${row}`, x + qW / 2, y + ch / 2 + (isAct ? -2 : 4));
+        if (isAct) {
+          ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+          ctx.fillStyle = c.muted;
+          ctx.fillText('pinned SRAM', x + qW / 2, y + ch / 2 + 12);
+        }
+      }
+
+      // 3. Draw Virtual (N x N) Center Grid (S_ij / P_ij — never written to HBM)
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      roundRect(ctx, gridX - 4, gridY - 4, gridSize + 8, gridSize + 8, 8);
+      ctx.strokeStyle = c.panelBorder;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+
+      for (let row = 0; row < TILES; row++) {
+        for (let col = 0; col < TILES; col++) {
+          const x = gridX + col * cell + cellPad;
+          const y = gridY + row * cell + cellPad;
+          const sz = cell - cellPad * 2;
+          const isMaskSkipped = causal && col > row;
+          const isCurrent = row === activeI && col === activeJ;
+          const isPast = row === activeI && col < activeJ && !isMaskSkipped;
+
+          roundRect(ctx, x, y, sz, sz, 6);
+          if (isCurrent) {
+            ctx.fillStyle = c.violetSoft;
+            ctx.fill();
+            ctx.lineWidth = 2.4;
+            ctx.strokeStyle = c.violet;
+            ctx.stroke();
+
+            ctx.fillStyle = c.violet;
+            ctx.font = '700 11px Inter, system-ui, sans-serif';
+            ctx.fillText(`S${row},${col}`, x + sz / 2, y + sz / 2 - 2);
+            ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+            ctx.fillStyle = c.text;
+            ctx.fillText(`→ P̃${row},${col}`, x + sz / 2, y + sz / 2 + 11);
+          } else if (isPast) {
+            ctx.fillStyle = c.emeraldSoft;
+            ctx.fill();
+            ctx.save();
+            ctx.setLineDash([3, 3]);
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = c.emerald;
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.fillStyle = c.emerald;
+            ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+            ctx.fillText('✓ fused', x + sz / 2, y + sz / 2 + 3);
+          } else if (isMaskSkipped) {
+            ctx.fillStyle = c.subtle;
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = c.grid;
+            ctx.stroke();
+
+            ctx.fillStyle = c.muted;
+            ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+            ctx.fillText('-∞', x + sz / 2, y + sz / 2 + 3);
+          } else {
+            ctx.fillStyle = c.panel;
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = c.grid;
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Label under virtual grid
+      ctx.font = '600 10.5px Inter, system-ui, sans-serif';
+      ctx.fillStyle = c.muted;
+      ctx.fillText('Virtual (N × N) tiles — computed in SRAM, never written to HBM', gridX + gridSize / 2, gridY + gridSize + 20);
+
+      // 4. Draw V (Right-Middle Column, 4 row tiles — streams top -> bottom with j)
+      for (let row = 0; row < TILES; row++) {
+        const x = vX;
+        const y = gridY + row * cell + cellPad;
+        const ch = cell - cellPad * 2;
+        const isAct = row === activeJ;
+        const isSkipped = causal && row > activeI;
+
+        roundRect(ctx, x, y, vW, ch, 6);
+        ctx.fillStyle = isAct ? c.amberSoft : isSkipped ? c.subtle : c.panel;
+        ctx.fill();
+        ctx.lineWidth = isAct ? 2.2 : 1;
+        ctx.strokeStyle = isAct ? c.amber : c.panelBorder;
+        ctx.stroke();
+
+        ctx.fillStyle = isAct ? c.amber : isSkipped ? c.muted : c.text;
+        ctx.font = isAct ? '700 12px Inter, system-ui, sans-serif' : '600 11px Inter, system-ui, sans-serif';
+        ctx.fillText(`V${row}`, x + vW / 2, y + ch / 2 + (isAct ? -2 : 4));
+        if (isAct) {
+          ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+          ctx.fillStyle = c.muted;
+          ctx.fillText('from HBM', x + vW / 2, y + ch / 2 + 12);
+        }
+      }
+
+      // 5. Draw O (Far-Right Column, 4 row tiles — accumulates row i in FP32 registers)
+      for (let row = 0; row < TILES; row++) {
+        const x = oX;
+        const y = gridY + row * cell + cellPad;
+        const ch = cell - cellPad * 2;
+        const isAct = row === activeI;
+
+        roundRect(ctx, x, y, oW, ch, 6);
+        ctx.fillStyle = isAct ? c.emeraldSoft : c.panel;
+        ctx.fill();
+        ctx.lineWidth = isAct ? 2.2 : 1;
+        ctx.strokeStyle = isAct ? c.emerald : c.panelBorder;
+        ctx.stroke();
+
+        ctx.fillStyle = isAct ? c.emerald : c.text;
+        ctx.font = isAct ? '700 12px Inter, system-ui, sans-serif' : '600 11px Inter, system-ui, sans-serif';
+        ctx.fillText(`O${row}`, x + oW / 2, y + ch / 2 + (isAct ? -2 : 4));
+        if (isAct) {
+          ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+          ctx.fillStyle = c.muted;
+          ctx.fillText('FP32 regs', x + oW / 2, y + ch / 2 + 12);
+        }
+      }
+
+      // 6. Active Dataflow Arrows:
+      // Q_i -> S_ij
+      const actCellX = gridX + activeJ * cell + cellPad;
+      const actCellY = gridY + activeI * cell + cellPad;
+      const actCellSz = cell - cellPad * 2;
+
+      drawArrow(ctx, qX + qW + 2, actCellY + actCellSz / 2, actCellX - 2, actCellY + actCellSz / 2, c.cyan, 2.2);
+      // K_j^T -> S_ij
+      drawArrow(ctx, actCellX + actCellSz / 2, ktY + ktH + 2, actCellX + actCellSz / 2, actCellY - 2, c.amber, 2.2);
+      // S_ij (P̃_ij) -> V_j
+      const vActY = gridY + activeJ * cell + cellPad + (cell - cellPad * 2) / 2;
+      drawArrow(ctx, actCellX + actCellSz + 2, actCellY + actCellSz / 2, vX - 2, vActY, c.violet, 2.0);
+      // V_j -> O_i
+      const oActY = gridY + activeI * cell + cellPad + (cell - cellPad * 2) / 2;
+      drawArrow(ctx, vX + vW + 2, vActY, oX - 2, oActY, c.emerald, 2.2);
+    }
+
+    return draw;
+  }
+
+  /* =========================================================================
    * 3. Auto-Mount, Visibility Pause, & Theme Sync
    * ========================================================================= */
   const REGISTRY = {
     'transformer-block': mountTransformerBlock,
     'hbm-traffic': mountHbmTraffic,
     'tiled-sm-flow': mountTiledSmFlow,
-    'online-softmax': mountOnlineSoftmax
+    'online-softmax': mountOnlineSoftmax,
+    'tile-traversal': mountTileTraversal
   };
 
   const instances = [];
