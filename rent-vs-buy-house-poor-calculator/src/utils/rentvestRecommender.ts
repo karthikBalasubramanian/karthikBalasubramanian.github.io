@@ -3,10 +3,12 @@ import { REDFIN_ZIP_DATA, STATE_DEFAULT_TAX_RATES } from '../data/zipDatabase';
 import { findCountyForZip } from '../data/countyAffordability';
 import rawZipCoords from '../data/zipCoords.json' with { type: 'json' };
 import { computePropertyPiti, sumLifestyleExpenses } from './calculator';
+import { computeTopsisScores, findParetoOptimalIndices, selectWithMmr } from './mcdm';
 
 const ZIP_COORDS = rawZipCoords as Record<string, number[]>;
 
 export type RentvestStrategy = 'balanced' | 'cashflow' | 'appreciation';
+export type NearbyPriority = 'balanced' | 'value' | 'commute';
 
 export interface RentvestRecommendation {
   zip: string;
@@ -27,7 +29,8 @@ export interface RentvestRecommendation {
   medianDom: number;
   saleToListRatio: number;
   monthsOfSupply: number;
-  valueScore: number; // 0-100
+  valueScore: number; // TOPSIS score 0-100
+  isParetoOptimal: boolean;
   mlsUrl: string;
 }
 
@@ -35,25 +38,37 @@ export interface RentvestRecommendationOptions {
   strategy: RentvestStrategy;
   limit: 5 | 10;
   stateFilter: string; // 'ALL' or 2-letter state code
-  maxPriceCap?: number; // optional upper price filter
+  maxPriceCap?: number;
 }
 
-/**
- * Estimates realistic monthly market rent for a ZIP using an inverse price-tier yield curve
- * (lower-priced markets typically yield ~0.78%/mo; high-priced markets ~0.44%/mo) lightly blended with PPSF.
- */
 export function estimateMonthlyRentForZip(medianPrice: number, ppsf: number): number {
   const clampedPrice = Math.min(900000, Math.max(150000, medianPrice));
-  const t = (clampedPrice - 150000) / (900000 - 150000); // 0 at $150k -> 1 at $900k
-  const monthlyGrossYield = 0.0080 - t * 0.0036; // 0.80% down to 0.44%
+  const t = (clampedPrice - 150000) / (900000 - 150000);
+  const monthlyGrossYield = 0.0080 - t * 0.0036;
   const priceBasedRent = medianPrice * monthlyGrossYield;
   const ppsfBasedRent = ppsf * 5.2;
   const blended = priceBasedRent * 0.8 + ppsfBasedRent * 0.2;
-  return Math.round(blended / 25) * 25; // Clean $25 increments
+  return Math.round(blended / 25) * 25;
 }
 
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
+function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 3958.8;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function geoSimilarity(zipA: string, cityA: string, stateA: string, zipB: string, cityB: string, stateB: string): number {
+  if (cityA === cityB && stateA === stateB) return 0.92;
+  const cA = ZIP_COORDS[zipA];
+  const cB = ZIP_COORDS[zipB];
+  if (!cA || !cB) return stateA === stateB ? 0.35 : 0;
+  const d = haversineMiles(cA[0], cA[1], cB[0], cB[1]);
+  return Math.exp(-d / 14); // 0 mi -> 1.0, 14 mi -> 0.37, 30 mi -> 0.12
 }
 
 export function getAvailableRentvestStates(): string[] {
@@ -91,27 +106,24 @@ export function recommendTopRentvestZips(
 
   const weights =
     options.strategy === 'cashflow'
-      ? { yield: 0.58, apprec: 0.14, leverage: 0.16, liquidity: 0.12 }
+      ? { yield: 0.55, apprec: 0.15, leverage: 0.15, liquidity: 0.15 }
       : options.strategy === 'appreciation'
-      ? { yield: 0.20, apprec: 0.52, leverage: 0.14, liquidity: 0.14 }
+      ? { yield: 0.20, apprec: 0.50, leverage: 0.15, liquidity: 0.15 }
       : { yield: 0.38, apprec: 0.28, leverage: 0.18, liquidity: 0.16 };
 
-  const candidates: RentvestRecommendation[] = [];
+  const candidates: (RentvestRecommendation & { homesSold: number })[] = [];
 
   for (const [zip, rec] of Object.entries(REDFIN_ZIP_DATA)) {
-    // Require solid, fresh, non-outlier market data
     if (!rec.city || !rec.state) continue;
     if (options.stateFilter !== 'ALL' && rec.state !== options.stateFilter) continue;
     if (rec.medianPrice < 160000 || rec.medianPrice > 950000) continue;
     if (options.maxPriceCap && rec.medianPrice > options.maxPriceCap) continue;
     if (rec.ppsf < 75 || rec.ppsf > 900) continue;
     if (rec.yoy === undefined || rec.mos === undefined || rec.saleToList === undefined || rec.dom === undefined) continue;
-    // Filter out thin/erratic rural ZIPs with extreme swings or illiquid markets
     if (rec.yoy < -10 || rec.yoy > 18) continue;
     if (rec.mos < 1.2 || rec.mos > 12) continue;
     if (rec.dom < 5 || rec.dom > 150) continue;
 
-    // Require membership in a tracked Redfin county for liquidity & institutional signal quality
     const county = findCountyForZip(zip);
     if (!county || county.homesSold < 150) continue;
 
@@ -135,7 +147,6 @@ export function recommendTopRentvestZips(
     const effectiveRent = estimatedMonthlyRent * (1 - vacancyPct / 100) * (1 - mgmtPct / 100);
     const netMonthlyCarry = Math.round(piti.totalMonthlyPiti - effectiveRent);
 
-    // Must fit comfortably inside the user's remaining monthly surplus after local rent + lifestyle + rainy-day buffer
     if (netMonthlyCarry > availableMonthlySurplus) continue;
 
     const monthlyOpex = piti.monthlyPropertyTax + piti.monthlyInsurance + piti.monthlyMaintenance + (estimatedMonthlyRent - effectiveRent);
@@ -146,26 +157,6 @@ export function recommendTopRentvestZips(
     const cashOnCashPercent = totalCashIn > 0
       ? Math.round(((-netMonthlyCarry * 12) / totalCashIn) * 1000) / 10
       : 0;
-
-    // Component sub-scores normalized to [0, 1]
-    const yieldScore = clamp01((capRatePercent - 2.5) / 4.5); // 2.5% -> 0, 7.0%+ -> 1
-    const apprecScore = clamp01((rec.yoy + 2) / 12); // -2% -> 0, +10%+ -> 1
-    // Buyer negotiation leverage: sweet spot around 3.5-7.5 months supply & sale-to-list <= 99%
-    const mosScore = rec.mos >= 3.5 && rec.mos <= 7.5 ? 1 : clamp01(1 - Math.abs(rec.mos - 5.5) / 6);
-    const stlScore = clamp01((101.5 - rec.saleToList) / 5.5);
-    const leverageScore = mosScore * 0.55 + stlScore * 0.45;
-    // Market liquidity & demand stability (county homes sold + healthy DOM 20-75d)
-    const soldScore = clamp01(Math.log10(county.homesSold / 150) / 1.4);
-    const domScore = rec.dom >= 20 && rec.dom <= 75 ? 1 : clamp01(1 - Math.abs(rec.dom - 45) / 80);
-    const liquidityScore = soldScore * 0.6 + domScore * 0.4;
-
-    const valueScore = Math.round(
-      (yieldScore * weights.yield +
-        apprecScore * weights.apprec +
-        leverageScore * weights.leverage +
-        liquidityScore * weights.liquidity) *
-        100
-    );
 
     candidates.push({
       zip,
@@ -186,24 +177,44 @@ export function recommendTopRentvestZips(
       medianDom: rec.dom,
       saleToListRatio: rec.saleToList,
       monthsOfSupply: rec.mos,
-      valueScore,
+      valueScore: 0,
+      isParetoOptimal: false,
       mlsUrl: `https://www.redfin.com/zipcode/${zip}`,
+      homesSold: county.homesSold,
     });
   }
 
+  // 1. TOPSIS multi-criteria scoring
+  const topsisScores = computeTopsisScores(candidates, [
+    { weight: weights.yield, direction: 'max', value: (c) => c.capRatePercent },
+    { weight: weights.apprec, direction: 'max', value: (c) => Math.min(12, Math.max(-5, c.priceYoyPercent)) },
+    { weight: weights.leverage, direction: 'min', value: (c) => c.saleToListRatio },
+    { weight: weights.liquidity, direction: 'max', value: (c) => Math.log10(c.homesSold) },
+  ]);
+
+  // 2. Pareto frontier on (Cap Rate max, YoY max, Net Carry min)
+  const paretoSet = findParetoOptimalIndices(candidates, [
+    { direction: 'max', value: (c) => c.capRatePercent },
+    { direction: 'max', value: (c) => Math.min(12, c.priceYoyPercent) },
+    { direction: 'min', value: (c) => c.netMonthlyCarry },
+  ]);
+
+  candidates.forEach((c, idx) => {
+    c.valueScore = topsisScores[idx];
+    c.isParetoOptimal = paretoSet.has(idx);
+  });
+
   candidates.sort((a, b) => b.valueScore - a.valueScore || a.netMonthlyCarry - b.netMonthlyCarry);
 
-  // Enforce metro diversity: at most 2 ZIPs per metro city so Top 5/10 span distinct markets
-  const metroCounts: Record<string, number> = {};
-  const diversified: RentvestRecommendation[] = [];
-  for (const item of candidates) {
-    const metroKey = `${item.city},${item.state}`;
-    const count = metroCounts[metroKey] || 0;
-    if (count >= 2) continue;
-    metroCounts[metroKey] = count + 1;
-    diversified.push(item);
-    if (diversified.length >= options.limit) break;
-  }
+  // 3. MMR geographic diversity over top 150 candidates
+  const topPool = candidates.slice(0, 150);
+  const diversified = selectWithMmr(
+    topPool,
+    options.limit,
+    0.72,
+    (c) => c.valueScore / 100,
+    (a, b) => geoSimilarity(a.zip, a.city, a.state, b.zip, b.city, b.state)
+  );
 
   return {
     availableMonthlySurplus: Math.round(availableMonthlySurplus),
@@ -221,11 +232,14 @@ export interface NearbyAffordableZip {
   estCommuteMinLow: number;
   estCommuteMinHigh: number;
   medianPrice: number;
+  estimatedSpecPrice: number; // Price scaled to user's minSqFt * ppsf
   ppsf: number;
   propertyTaxRate: number;
   estimatedMonthlyPiti: number;
   monthlyBufferLeft: number;
-  isStretch: boolean; // true if 0-10% above strict PITI budget
+  isStretch: boolean;
+  topsisScore: number; // 0-100
+  isParetoOptimal: boolean;
   priceYoyPercent?: number;
   monthsOfSupply?: number;
   saleToListRatio?: number;
@@ -234,22 +248,17 @@ export interface NearbyAffordableZip {
   mlsUrl: string;
 }
 
-export interface NearbyAffordableOptions {
-  originZip: string;
-  radiusMiles: 15 | 30 | 45 | 60;
-  limit: 5 | 10;
-  includeStretch: boolean;
+export interface NearbyRelaxationHint {
+  nearestMatchingRadiusMiles: number | null;
+  maxAffordableSqFtInRadius: number | null;
 }
 
-function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 3958.8;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+export interface NearbyAffordableOptions {
+  originZip: string;
+  radiusMiles: 15 | 30 | 45 | 60 | 90;
+  limit: 5 | 10;
+  priority: NearbyPriority;
+  includeStretch: boolean;
 }
 
 export function recommendNearbyAffordableZips(
@@ -257,18 +266,33 @@ export function recommendNearbyAffordableZips(
   options: NearbyAffordableOptions
 ): {
   originFound: boolean;
-  maxAffordablePiti: number;
+  targetSqFt: number;
+  maxSafePiti: number;
   recommendations: NearbyAffordableZip[];
   totalFoundInRadius: number;
+  relaxationHint: NearbyRelaxationHint;
 } {
   const cleanOrigin = (options.originZip || inputs.zipCode || '').trim();
   const originCoord = ZIP_COORDS[cleanOrigin];
+  const monthlyTakeHome = inputs.monthlyTakeHome || 9048;
   const totalLifestyle = sumLifestyleExpenses(inputs.lifestyle);
   const rainyDayTarget = inputs.rainyDayBufferTarget ?? 500;
-  const maxAffordablePiti = Math.max(0, (inputs.monthlyTakeHome || 9048) - totalLifestyle - rainyDayTarget);
+  const targetSqFt = Math.max(800, inputs.minSqFt || 1800);
+
+  // Safe PITI ceiling: respects BOTH rainy-day buffer AND the 45% House-Poor guardrail
+  const cashflowCap = Math.max(0, monthlyTakeHome - totalLifestyle - rainyDayTarget);
+  const housePoorCap = monthlyTakeHome * 0.45;
+  const maxSafePiti = Math.round(Math.min(cashflowCap, housePoorCap));
 
   if (!originCoord) {
-    return { originFound: false, maxAffordablePiti: Math.round(maxAffordablePiti), recommendations: [], totalFoundInRadius: 0 };
+    return {
+      originFound: false,
+      targetSqFt,
+      maxSafePiti,
+      recommendations: [],
+      totalFoundInRadius: 0,
+      relaxationHint: { nearestMatchingRadiusMiles: null, maxAffordableSqFtInRadius: null },
+    };
   }
 
   const [oLat, oLng] = originCoord;
@@ -277,17 +301,20 @@ export function recommendNearbyAffordableZips(
   const term = inputs.loanTermYears || 30;
   const hoa = (inputs.hasHoa ?? true) ? (inputs.hoaMonthly || 0) : 0;
   const maintPct = (inputs.includeMaintenanceInPiti ?? true) ? (inputs.maintenancePercentAnnual ?? 1.0) : 0;
-  const maxAllowedPiti = options.includeStretch ? maxAffordablePiti * 1.1 : maxAffordablePiti;
+  const maxAllowedPiti = options.includeStretch ? maxSafePiti * 1.1 : maxSafePiti;
 
-  // Quick bounding box pre-filter (~69 mi per degree lat)
-  const latDelta = options.radiusMiles / 68.5;
-  const lngDelta = options.radiusMiles / (Math.cos((oLat * Math.PI) / 180) * 68.5 || 50);
+  // Scan up to max(radiusMiles, 120) so we can also provide exact Constraint Relaxation hints if radiusMiles has 0 matches
+  const scanRadius = Math.max(options.radiusMiles, 120);
+  const latDelta = scanRadius / 68.5;
+  const lngDelta = scanRadius / (Math.cos((oLat * Math.PI) / 180) * 68.5 || 50);
 
   const candidates: NearbyAffordableZip[] = [];
+  let nearestMatchingRadiusMiles: number | null = null;
+  let lowestPpsfInRadius = Infinity;
 
   for (const [zip, rec] of Object.entries(REDFIN_ZIP_DATA)) {
     if (zip === cleanOrigin) continue;
-    if (!rec.city || !rec.state || !rec.medianPrice || rec.medianPrice < 120000) continue;
+    if (!rec.city || !rec.state || !rec.medianPrice || rec.medianPrice < 120000 || !rec.ppsf || rec.ppsf < 60) continue;
     if (rec.date && rec.date < '2026-09-01') continue;
 
     const coord = ZIP_COORDS[zip];
@@ -296,18 +323,24 @@ export function recommendNearbyAffordableZips(
     if (Math.abs(lat - oLat) > latDelta || Math.abs(lng - oLng) > lngDelta) continue;
 
     const dist = haversineMiles(oLat, oLng, lat, lng);
-    if (dist > options.radiusMiles) continue;
+    if (dist > scanRadius) continue;
 
+    if (dist <= options.radiusMiles && rec.ppsf < lowestPpsfInRadius) {
+      lowestPpsfInRadius = rec.ppsf;
+    }
+
+    // Price scaled to the user's requested minSqFt (prevents tiny downtown condos from masquerading as 1,800 sqft homes)
+    const estimatedSpecPrice = Math.round(targetSqFt * rec.ppsf);
     const stateInfo = STATE_DEFAULT_TAX_RATES[rec.state] || STATE_DEFAULT_TAX_RATES.OTHER;
     const taxRate = stateInfo.propertyTaxRate;
-    const price = rec.medianPrice;
+
     const piti = computePropertyPiti({
-      price,
+      price: estimatedSpecPrice,
       downPct,
       interestRate: rate,
       loanTermYears: term,
       propertyTaxRate: taxRate,
-      annualInsurance: Math.round(price * 0.0045),
+      annualInsurance: Math.round(estimatedSpecPrice * 0.0045),
       pmiAnnualRate: 0.0075,
       monthlyHoa: hoa,
       maintenancePercentAnnual: maintPct,
@@ -316,6 +349,13 @@ export function recommendNearbyAffordableZips(
 
     if (estimatedMonthlyPiti > maxAllowedPiti) continue;
 
+    // Track nearest matching distance even beyond current radius for Constraint Relaxation
+    if (nearestMatchingRadiusMiles === null || dist < nearestMatchingRadiusMiles) {
+      nearestMatchingRadiusMiles = Math.ceil(dist);
+    }
+
+    if (dist > options.radiusMiles) continue;
+
     const roadMiles = Math.max(2, dist * 1.25);
     const estCommuteMinLow = Math.max(8, Math.round((roadMiles / 42) * 60));
     const estCommuteMinHigh = Math.max(estCommuteMinLow + 5, Math.round((roadMiles / 24) * 60));
@@ -323,18 +363,21 @@ export function recommendNearbyAffordableZips(
 
     candidates.push({
       zip,
-      city: rec.city || `ZIP ${zip}`,
+      city: rec.city,
       state: rec.state,
       countyName: county?.name || null,
       distanceMiles: Math.round(dist * 10) / 10,
       estCommuteMinLow,
       estCommuteMinHigh,
-      medianPrice: price,
+      medianPrice: rec.medianPrice,
+      estimatedSpecPrice,
       ppsf: rec.ppsf,
       propertyTaxRate: taxRate,
       estimatedMonthlyPiti,
-      monthlyBufferLeft: Math.round((inputs.monthlyTakeHome || 9048) - totalLifestyle - estimatedMonthlyPiti),
-      isStretch: estimatedMonthlyPiti > maxAffordablePiti,
+      monthlyBufferLeft: Math.round(monthlyTakeHome - totalLifestyle - estimatedMonthlyPiti),
+      isStretch: estimatedMonthlyPiti > maxSafePiti,
+      topsisScore: 0,
+      isParetoOptimal: false,
       priceYoyPercent: rec.yoy,
       monthsOfSupply: rec.mos,
       saleToListRatio: rec.saleToList,
@@ -344,18 +387,72 @@ export function recommendNearbyAffordableZips(
     });
   }
 
-  // Prefer strictly affordable first, then closer commute distance, then higher monthly buffer
-  candidates.sort(
-    (a, b) =>
-      Number(a.isStretch) - Number(b.isStretch) ||
-      a.distanceMiles - b.distanceMiles ||
-      b.monthlyBufferLeft - a.monthlyBufferLeft
+  // Constraint Relaxation: compute max affordable sqft inside current radius using lowest $/sqft ZIP
+  let maxAffordableSqFtInRadius: number | null = null;
+  if (candidates.length === 0 && Number.isFinite(lowestPpsfInRadius) && maxSafePiti > 0) {
+    const unitPiti = computePropertyPiti({
+      price: 100000,
+      downPct,
+      interestRate: rate,
+      loanTermYears: term,
+      propertyTaxRate: (STATE_DEFAULT_TAX_RATES[inputs.state] || STATE_DEFAULT_TAX_RATES.OTHER).propertyTaxRate,
+      annualInsurance: 450,
+      pmiAnnualRate: 0.0075,
+      maintenancePercentAnnual: maintPct,
+    }).totalMonthlyPiti;
+    const pitiPerDollar = unitPiti / 100000;
+    const maxPrice = pitiPerDollar > 0 ? Math.max(0, (maxSafePiti - hoa) / pitiPerDollar) : 0;
+    const estSqFt = Math.floor(maxPrice / lowestPpsfInRadius / 50) * 50;
+    if (estSqFt >= 600) maxAffordableSqFtInRadius = estSqFt;
+  }
+
+  // 1. TOPSIS multi-criteria scoring
+  const weights =
+    options.priority === 'commute'
+      ? { buffer: 0.22, commute: 0.50, ppsf: 0.18, yoy: 0.10 }
+      : options.priority === 'value'
+      ? { buffer: 0.35, commute: 0.12, ppsf: 0.38, yoy: 0.15 }
+      : { buffer: 0.32, commute: 0.30, ppsf: 0.26, yoy: 0.12 };
+
+  const topsisScores = computeTopsisScores(candidates, [
+    { weight: weights.buffer, direction: 'max', value: (c) => c.monthlyBufferLeft },
+    { weight: weights.commute, direction: 'min', value: (c) => c.distanceMiles },
+    { weight: weights.ppsf, direction: 'min', value: (c) => c.ppsf },
+    { weight: weights.yoy, direction: 'max', value: (c) => Math.min(12, Math.max(-5, c.priceYoyPercent ?? 0)) },
+  ]);
+
+  // 2. Pareto Frontier (Skyline) on (Distance min, Spec-Matched PITI min, YoY max)
+  const paretoSet = findParetoOptimalIndices(candidates, [
+    { direction: 'min', value: (c) => c.distanceMiles },
+    { direction: 'min', value: (c) => c.estimatedSpecPrice },
+  ]);
+
+  candidates.forEach((c, idx) => {
+    // Slight tie-breaker penalty for stretch picks so strictly safe ZIPs rank cleanly ahead
+    c.topsisScore = Math.max(0, topsisScores[idx] - (c.isStretch ? 6 : 0));
+    c.isParetoOptimal = paretoSet.has(idx);
+  });
+
+  candidates.sort((a, b) => b.topsisScore - a.topsisScore || a.distanceMiles - b.distanceMiles);
+
+  // 3. MMR Geographic Diversity Re-Ranking (prevents 5 adjacent ZIPs in the same city!)
+  const diversified = selectWithMmr(
+    candidates.slice(0, 120),
+    options.limit,
+    0.70,
+    (c) => c.topsisScore / 100,
+    (a, b) => geoSimilarity(a.zip, a.city, a.state, b.zip, b.city, b.state)
   );
 
   return {
     originFound: true,
-    maxAffordablePiti: Math.round(maxAffordablePiti),
-    recommendations: candidates.slice(0, options.limit),
+    targetSqFt,
+    maxSafePiti,
+    recommendations: diversified,
     totalFoundInRadius: candidates.length,
+    relaxationHint: {
+      nearestMatchingRadiusMiles,
+      maxAffordableSqFtInRadius,
+    },
   };
 }
