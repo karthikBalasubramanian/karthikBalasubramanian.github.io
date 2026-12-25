@@ -1,5 +1,7 @@
 export type PayFrequency = 'biweekly' | 'semimonthly' | 'monthly' | 'annual';
 
+export type RsuVestSchedule = 'quarterly' | 'monthly';
+
 export type FilingStatus = 'single' | 'married' | 'head_of_household';
 
 export interface StateTaxInfo {
@@ -63,6 +65,10 @@ export interface UserFinancialInputs {
   bonusPayPeriodNumber?: number; // 1 to 26 (default 4 for mid-February)
   expectedYearlyPayIncreasePercent?: number; // e.g. 3 for 3% raise taking effect after bonus paycheck
 
+  // Annual RSU Equity Compensation (Gross)
+  annualRsuGross?: number; // e.g. 100000 ($100k/yr gross vest value)
+  rsuVestSchedule?: RsuVestSchedule; // 'quarterly' (4x/yr) or 'monthly' (12x/yr)
+
   // Sankey controls
   dissectTaxesInSankey: boolean;
   includePostTaxInSankey?: boolean;
@@ -72,11 +78,13 @@ export interface PayPeriodDetail {
   periodNumber: number; // 1 to 26
   label: string; // e.g. "Paycheck #4 (Feb)"
   isBonusPeriod: boolean;
+  isRsuVestPeriod: boolean;
   isPostRaisePeriod: boolean;
   isRaiseStartPeriod: boolean;
 
   grossSalary: number;
   grossBonus: number;
+  grossRsu: number;
   totalGross: number;
 
   employee401k: number;
@@ -106,6 +114,7 @@ export interface PayPeriodDetail {
 
   netTakeHomePay: number;
   netTakeHomeAfterPostTax: number;
+  rsuNetTakeHome: number;
 
   // Cumulative YTD trackers
   ytdGross: number;
@@ -123,6 +132,8 @@ export interface PaycheckScheduleResult {
   postRaiseGrossBiweekly: number;
   annualRaiseGain: number;
   totalNetTakeHomeAnnual: number;
+  totalNetTakeHomeWithoutRsuAnnual: number;
+  totalRsuNetAnnual: number;
   totalGrossAnnual: number;
 
   // Phase summary metrics
@@ -204,7 +215,22 @@ export interface TaxBreakdownResult {
   bonusFicaTax: number;
   bonusTotalTaxes: number;
   bonusNetTakeHome: number;
-  totalCombinedNetAnnual: number; // Base net + bonus net
+
+  // Annual RSU Vesting & Supplemental Tax Breakdown
+  annualRsuGross: number;
+  rsuVestSchedule: RsuVestSchedule;
+  rsuVestCount: number;
+  rsuGrossPerVest: number;
+  rsuFederalTax: number;
+  rsuStateTax: number;
+  rsuFicaTax: number;
+  rsuSdiTax: number;
+  rsuTotalTaxes: number;
+  rsuNetAnnual: number;
+  rsuNetPerVest: number;
+  rsuNetMonthlyAvg: number;
+
+  totalCombinedNetAnnual: number; // Base net + bonus net + RSU net
   totalCombinedWealthInvestedAnnual: number; // Regular investments + bonus 401k + match
 
   // 26-Paycheck Chronological Timeline Schedule

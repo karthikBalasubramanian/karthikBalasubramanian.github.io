@@ -9,8 +9,72 @@ import type {
   InstitutionalAnalysis,
   RentvestAnalysis,
   BigPurchaseAnalysis,
+  PropertyType,
 } from '../types';
 import { lookupZipCode } from '../data/zipDatabase';
+
+export interface PropertyTypeProfile {
+  id: PropertyType;
+  label: string;
+  shortLabel: string;
+  priceMultiplier: number; // Relative to ZIP all-residential median
+  defaultHasHoa: boolean;
+  defaultHoaMonthly: number;
+  defaultMaintenancePct: number;
+  defaultMinSqFt: number;
+  redfinFilter: string;
+}
+
+export const PROPERTY_TYPE_PROFILES: Record<PropertyType, PropertyTypeProfile> = {
+  single_family: {
+    id: 'single_family',
+    label: 'Single-Family Home',
+    shortLabel: 'Single-Family',
+    priceMultiplier: 1.05,
+    defaultHasHoa: false,
+    defaultHoaMonthly: 0,
+    defaultMaintenancePct: 1.0,
+    defaultMinSqFt: 1800,
+    redfinFilter: 'property-type=house',
+  },
+  townhouse: {
+    id: 'townhouse',
+    label: 'Townhouse',
+    shortLabel: 'Townhouse',
+    priceMultiplier: 0.90,
+    defaultHasHoa: true,
+    defaultHoaMonthly: 350,
+    defaultMaintenancePct: 0.75,
+    defaultMinSqFt: 1450,
+    redfinFilter: 'property-type=townhouse',
+  },
+  condo: {
+    id: 'condo',
+    label: 'Condo / Apartment',
+    shortLabel: 'Condo / Apt',
+    priceMultiplier: 0.72,
+    defaultHasHoa: true,
+    defaultHoaMonthly: 550,
+    defaultMaintenancePct: 0.5,
+    defaultMinSqFt: 1050,
+    redfinFilter: 'property-type=condo',
+  },
+  multi_family: {
+    id: 'multi_family',
+    label: 'Multi-Family (2–4 Unit)',
+    shortLabel: 'Multi-Family',
+    priceMultiplier: 1.15,
+    defaultHasHoa: false,
+    defaultHoaMonthly: 0,
+    defaultMaintenancePct: 1.25,
+    defaultMinSqFt: 2200,
+    redfinFilter: 'property-type=multifamily',
+  },
+};
+
+export function getPropertyTypeProfile(type?: PropertyType): PropertyTypeProfile {
+  return PROPERTY_TYPE_PROFILES[type || 'single_family'] || PROPERTY_TYPE_PROFILES.single_family;
+}
 
 export function sumLifestyleExpenses(l: LifestyleExpenses): number {
   return (
@@ -22,6 +86,19 @@ export function sumLifestyleExpenses(l: LifestyleExpenses): number {
     (l.healthMedical || 0) +
     (l.otherMisc || 0)
   );
+}
+
+/**
+ * Single source of truth for the maximum cashflow-safe monthly housing PITI:
+ * based on actual liquid cashflow after lifestyle expenses and rainy-day buffer
+ * (concentration risk is reported separately via housingRiskTier rather than hard-clamped).
+ */
+export function getSafeHousingPitiCap(
+  monthlyNetTakeHome: number,
+  totalLifestyle: number,
+  rainyDayBuffer: number
+): number {
+  return Math.max(0, monthlyNetTakeHome - totalLifestyle - rainyDayBuffer);
 }
 
 export function calcMonthlyPayment(principal: number, annualRatePct: number, termYears: number): number {
@@ -297,9 +374,16 @@ export function calculateMortgagePiti(inputs: UserHousingInputs): MortgageBreakd
   });
 }
 
-export function generateRedfinMlsUrl(zipCode: string, beds: number, baths: number, maxPrice: number): string {
+export function generateRedfinMlsUrl(
+  zipCode: string,
+  beds: number,
+  baths: number,
+  maxPrice: number,
+  propertyType?: PropertyType
+): string {
   const cleanZip = zipCode.trim() || '95113';
-  return `https://www.redfin.com/zipcode/${cleanZip}/filter/bedrooms=${beds},baths-min=${baths},max-price=${Math.round(maxPrice)}`;
+  const typeFilter = propertyType ? `${getPropertyTypeProfile(propertyType).redfinFilter},` : '';
+  return `https://www.redfin.com/zipcode/${cleanZip}/filter/${typeFilter}bedrooms=${beds},baths-min=${baths},max-price=${Math.round(maxPrice)}`;
 }
 
 export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnalysis {
@@ -329,8 +413,22 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
 
   const leftoverCashBufferBuy = surplusCashBeforeHousing - monthlyBuyHousingCost;
   const housingNetPercentBuy = monthlyNetTakeHome > 0 ? (monthlyBuyHousingCost / monthlyNetTakeHome) * 100 : 0;
+  const monthlyRsuNet = Math.max(0, Math.min(monthlyNetTakeHome, Math.round(inputs.monthlyRsuNet || 0)));
+  const baseMonthlyNetTakeHome = Math.max(0, monthlyNetTakeHome - monthlyRsuNet);
+  const baseOnlyLeftoverCashBufferBuy = baseMonthlyNetTakeHome - totalLifestyleExpenses - monthlyBuyHousingCost;
+
+  // Separate Cashflow Affordability from Concentration Risk:
+  // - Comfortable: buffer met & <= 35% of net take-home
+  // - HCOL Stretch: buffer met & 35%–55% of net take-home (common in Bay Area / NYC)
+  // - House-Poor: below rainy-day buffer OR > 55% of net take-home
+  const housingRiskTier: 'comfortable' | 'hcol_stretch' | 'house_poor' =
+    leftoverCashBufferBuy < rainyDayBufferTarget || housingNetPercentBuy > 55
+      ? 'house_poor'
+      : housingNetPercentBuy > 35
+      ? 'hcol_stretch'
+      : 'comfortable';
+  const isHousePoorBuy = housingRiskTier === 'house_poor';
   const isReadyToBuyToday = leftoverCashBufferBuy >= rainyDayBufferTarget;
-  const isHousePoorBuy = leftoverCashBufferBuy < rainyDayBufferTarget || housingNetPercentBuy > 45;
 
   // 3. Baseline Housing (Renting / Before Purchase) Buffer
   const leftoverCashBufferRent = surplusCashBeforeHousing - monthlyRentHousingCost;
@@ -486,7 +584,7 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
       maxSafeHomePrice = monthlyPerDollar > 0 ? Math.round(maxLoanMonthly / monthlyPerDollar) : 0;
     }
   } else {
-    const targetMaxMonthlyPiti = Math.max(1000, surplusCashBeforeHousing - rainyDayBufferTarget);
+    const targetMaxMonthlyPiti = Math.max(1000, getSafeHousingPitiCap(monthlyNetTakeHome, totalLifestyleExpenses, rainyDayBufferTarget));
     maxSafeHomePrice = Math.round((inputs.targetHomePrice || 850000) * (targetMaxMonthlyPiti / Math.max(1, monthlyBuyHousingCost)));
   }
 
@@ -718,7 +816,8 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
     mode === 'rentvest' ? (inputs.rentvestZipCode || '78704') : inputs.zipCode,
     inputs.targetBeds,
     inputs.targetBaths,
-    mode === 'rentvest' ? (inputs.rentvestPropertyPrice || 425000) : inputs.targetHomePrice
+    mode === 'rentvest' ? (inputs.rentvestPropertyPrice || 425000) : inputs.targetHomePrice,
+    mode === 'primary_home' ? inputs.propertyType : undefined
   );
 
   return {
@@ -730,6 +829,10 @@ export function analyzeHousePoorStatus(inputs: UserHousingInputs): HousePoorAnal
     leftoverCashBufferBuy,
     housingNetPercentBuy,
     isHousePoorBuy,
+    housingRiskTier,
+    monthlyRsuNet,
+    baseMonthlyNetTakeHome,
+    baseOnlyLeftoverCashBufferBuy,
     monthlyRentHousingCost,
     leftoverCashBufferRent,
     housingNetPercentRent,

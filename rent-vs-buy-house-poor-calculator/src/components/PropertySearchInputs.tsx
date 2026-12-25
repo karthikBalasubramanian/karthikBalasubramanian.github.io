@@ -1,6 +1,7 @@
 import React from 'react';
-import type { BigPurchasePreset, UserHousingInputs } from '../types';
+import type { BigPurchasePreset, PropertyType, UserHousingInputs } from '../types';
 import { lookupZipCode } from '../data/zipDatabase';
+import { PROPERTY_TYPE_PROFILES, getPropertyTypeProfile } from '../utils/calculator';
 import { fmtCurrency as fmt } from '../utils/formatters';
 import { MapPin, Home, Bed, Maximize, Percent, DollarSign, Key, Calendar, Wrench, Building, MapPinned, Sliders, Car, Hammer, Compass, TrendingDown } from 'lucide-react';
 
@@ -609,6 +610,25 @@ export const PropertySearchInputs: React.FC<PropertySearchInputsProps> = ({
     );
   }
 
+  const activePropertyProfile = getPropertyTypeProfile(inputs.propertyType);
+  const typeAdjustedZipMedian =
+    zipData.medianPrice && zipData.medianPrice > 0
+      ? Math.round(zipData.medianPrice * activePropertyProfile.priceMultiplier)
+      : 0;
+
+  const handlePropertyTypeChange = (nextType: PropertyType) => {
+    const nextProfile = PROPERTY_TYPE_PROFILES[nextType];
+    const defaultSqFts = Object.values(PROPERTY_TYPE_PROFILES).map((p) => p.defaultMinSqFt);
+    const shouldUpdateSqFt = defaultSqFts.includes(inputs.minSqFt);
+    onChange({
+      propertyType: nextType,
+      hasHoa: nextProfile.defaultHasHoa,
+      hoaMonthly: nextProfile.defaultHoaMonthly,
+      maintenancePercentAnnual: nextProfile.defaultMaintenancePct,
+      ...(shouldUpdateSqFt ? { minSqFt: nextProfile.defaultMinSqFt } : {}),
+    });
+  };
+
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl text-slate-100 space-y-6">
       
@@ -626,9 +646,43 @@ export const PropertySearchInputs: React.FC<PropertySearchInputsProps> = ({
               </span>
             </h3>
             <p className="text-xs text-slate-400">
-              Customize loan term length (15 vs 30 yrs), HOA fees, property taxes, insurance & maintenance reserve.
+              Pick your preferred home type and customize loan term, HOA fees, property taxes, insurance &amp; maintenance.
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Preferred House Type Selector */}
+      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <span className="text-[11px] uppercase font-bold text-slate-300 flex items-center gap-1.5">
+            <Building className="w-3.5 h-3.5 text-rose-400" /> Preferred Home Type
+          </span>
+          <span className="text-[10px] text-slate-400">
+            Adjusts typical HOA, maintenance, area recommendations &amp; Redfin MLS filter
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {(Object.values(PROPERTY_TYPE_PROFILES)).map((profile) => {
+            const active = activePropertyProfile.id === profile.id;
+            return (
+              <button
+                key={profile.id}
+                type="button"
+                onClick={() => handlePropertyTypeChange(profile.id)}
+                className={`px-3 py-2 rounded-xl border text-left transition-all ${
+                  active
+                    ? 'bg-rose-600/20 border-rose-400 text-white shadow'
+                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
+                }`}
+              >
+                <div className="text-xs font-bold">{profile.label}</div>
+                <div className="text-[10px] text-slate-400 mt-0.5">
+                  {profile.defaultHasHoa ? `~$${profile.defaultHoaMonthly}/mo HOA` : 'No typical HOA'} • {profile.defaultMaintenancePct}% maint
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -690,14 +744,14 @@ export const PropertySearchInputs: React.FC<PropertySearchInputsProps> = ({
           </div>
           <div className="text-[10px] text-slate-400 font-mono flex items-center justify-between gap-1 flex-wrap">
             <span>{fmt(inputs.targetHomePrice)} listing price</span>
-            {zipData.medianPrice && zipData.medianPrice > 0 && inputs.targetHomePrice !== zipData.medianPrice && (
+            {typeAdjustedZipMedian > 0 && inputs.targetHomePrice !== typeAdjustedZipMedian && (
               <button
                 type="button"
-                onClick={() => onChange({ targetHomePrice: zipData.medianPrice! })}
+                onClick={() => onChange({ targetHomePrice: typeAdjustedZipMedian })}
                 className="text-[10px] text-emerald-400 hover:text-emerald-300 font-sans underline cursor-pointer"
-                title="Click to set target price to Redfin median sale price for this ZIP"
+                title={`Click to set target price to estimated ${activePropertyProfile.label} median for this ZIP`}
               >
-                Use Redfin Median (${zipData.medianPrice.toLocaleString()})
+                Use Est. {activePropertyProfile.shortLabel} (${typeAdjustedZipMedian.toLocaleString()})
               </button>
             )}
           </div>

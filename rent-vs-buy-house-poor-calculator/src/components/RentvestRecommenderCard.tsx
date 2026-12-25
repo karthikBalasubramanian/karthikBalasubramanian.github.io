@@ -50,6 +50,15 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
     });
   };
 
+  const getWhyRentvest = (rec: RentvestRecommendation): string => {
+    if (rec.netMonthlyCarry <= 0) return `Cashflow positive (+${fmt(-rec.netMonthlyCarry)}/mo)`;
+    if (rec.capRatePercent >= 5.0 && rec.priceYoyPercent >= 5) return `Strong yield (${rec.capRatePercent}% cap) & growth`;
+    if (rec.capRatePercent >= 5.0) return `High rental yield (${rec.capRatePercent}% cap)`;
+    if (rec.priceYoyPercent >= 8) return `Strong appreciation (+${rec.priceYoyPercent}% YoY)`;
+    if (rec.monthsOfSupply >= 5) return `Buyer leverage (${rec.monthsOfSupply} mos supply)`;
+    return `Low ${fmt(rec.netMonthlyCarry)}/mo top-up & steady growth`;
+  };
+
   return (
     <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 border border-indigo-500/40 rounded-2xl p-5 sm:p-6 shadow-2xl text-slate-100 space-y-5">
       {/* Header */}
@@ -146,7 +155,7 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
                 <th className="p-3 text-right">Cap Rate</th>
                 <th className="p-3 text-right">Price YoY</th>
                 <th className="p-3 text-right">Leverage (Supply / S:L)</th>
-                <th className="p-3 text-center">Score</th>
+                <th className="p-3">Why This Market</th>
                 <th className="p-3 text-right">Action</th>
               </tr>
             </thead>
@@ -169,6 +178,14 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
                         <span className="text-slate-300 font-semibold">
                           — {rec.city}, {rec.state}
                         </span>
+                        {rec.isParetoOptimal && (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[9px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-700/60 px-1.5 py-0.5 rounded"
+                            title="Best balance of rental yield, price growth, and monthly cost"
+                          >
+                            <Sparkles className="w-2.5 h-2.5" /> Best Trade-Off
+                          </span>
+                        )}
                       </div>
                       <span className="text-[10px] text-slate-400 block">
                         {rec.countyName || `${rec.state} Market`} • ${rec.ppsf}/sqft • {rec.propertyTaxRate}% tax
@@ -210,10 +227,8 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
                       <span className="text-[10px] text-slate-400 block">{rec.saleToListRatio}% S:L • {rec.medianDom}d</span>
                     </td>
 
-                    <td className="p-3 text-center">
-                      <span className="inline-block font-mono font-extrabold text-xs px-2.5 py-1 rounded-lg bg-indigo-950 text-indigo-200 border border-indigo-700/60">
-                        {rec.valueScore}
-                      </span>
+                    <td className="p-3 text-slate-300 text-[11px] font-medium">
+                      {getWhyRentvest(rec)}
                     </td>
 
                     <td className="p-3 text-right whitespace-nowrap">
@@ -259,7 +274,7 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
       )}
 
       <p className="text-[10px] text-slate-400">
-        * Click <strong>Simulate</strong> on any ZIP to auto-fill its Redfin median price, state property tax rate, insurance, and estimated monthly rent below — you can fine-tune every assumption afterward. Max 2 ZIPs shown per metro for geographic diversity.
+        * Ranked automatically by rental yield, price growth, and buyer leverage across distinct cities. Click <strong>Simulate</strong> on any ZIP to auto-fill its Redfin median price, state property tax rate, insurance, and estimated monthly rent below.
       </p>
     </div>
   );

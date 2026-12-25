@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { UserFinancialInputs, FilingStatus } from '../types';
+import { UserFinancialInputs, FilingStatus, RsuVestSchedule } from '../types';
 import { US_STATES } from '../data/taxRates';
 import { BIWEEKLY_PERIOD_MONTHS } from '../utils/taxCalculator';
 import { motion, AnimatePresence } from 'motion/react';
-import { DollarSign, MapPin, Users, Calendar, Zap, ShieldCheck, Sparkles, Building2, ChevronDown, ChevronUp, Edit3, ArrowDownCircle, TrendingUp } from 'lucide-react';
+import { DollarSign, MapPin, Users, Calendar, Zap, Sparkles, ChevronUp, Edit3, ArrowDownCircle, TrendingUp, Layers } from 'lucide-react';
 
 interface IncomeAndTaxInputsProps {
   inputs: UserFinancialInputs;
@@ -41,6 +41,10 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
       ? (annualSalary * (inputs.annualBonusPercent || 0)) / 100
       : (inputs.annualBonusAmount || 0)
   );
+  const rsuGrossAnnual = Math.max(0, Math.round(inputs.annualRsuGross || 0));
+  const rsuSchedule: RsuVestSchedule = inputs.rsuVestSchedule === 'monthly' ? 'monthly' : 'quarterly';
+  const rsuVestCount = rsuSchedule === 'monthly' ? 12 : 4;
+  const rsuPerVestGross = rsuGrossAnnual > 0 ? Math.round(rsuGrossAnnual / rsuVestCount) : 0;
 
   const filingStatusLabels: Record<FilingStatus, string> = {
     single: 'Single',
@@ -97,6 +101,13 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                 <span className="bg-emerald-950/80 border border-emerald-800/60 text-emerald-300 font-mono text-[11px] px-2.5 py-1 rounded-lg flex items-center gap-1">
                   <TrendingUp className="w-3 h-3 text-emerald-400" />
                   +{payIncreasePct}% Raise from #{raiseStartPeriod}
+                </span>
+              )}
+
+              {rsuGrossAnnual > 0 && (
+                <span className="bg-sky-950/80 border border-sky-700/60 text-sky-300 font-mono text-[11px] px-2.5 py-1 rounded-lg flex items-center gap-1">
+                  <Layers className="w-3 h-3 text-sky-400" />
+                  +${rsuGrossAnnual.toLocaleString()} RSU ({rsuSchedule === 'monthly' ? 'Monthly' : 'Quarterly'})
                 </span>
               )}
             </div>
@@ -513,6 +524,115 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                     <span className="text-[10px] text-slate-400 block">Est. Supplemental Tax</span>
                     <span className="text-xs font-mono font-bold text-rose-400">
                       ~22% Fed + State/FICA
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Annual RSU Equity Grant Section */}
+            <div className="mt-4 pt-4 bg-slate-950 rounded-xl p-4 border border-sky-500/40 shadow-xl space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20">
+                    <Layers className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-bold text-sky-300 uppercase tracking-wider flex items-center gap-2">
+                      Annual RSU Equity Grant (Gross)
+                      {rsuGrossAnnual > 0 && (
+                        <span className="text-[10px] font-extrabold text-sky-200 bg-sky-950 px-2.5 py-0.5 rounded-full border border-sky-700/60 font-mono">
+                          +${rsuGrossAnnual.toLocaleString()} / year
+                        </span>
+                      )}
+                    </h3>
+                    <p className="text-xs text-slate-300 font-medium">
+                      Enter annual gross RSU vest value — taxed automatically at supplemental rates (22% Fed + State + FICA/SDI) on each vest
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[0, 50000, 100000, 150000, 250000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => onChange({ annualRsuGross: amt })}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-lg border transition-all ${
+                        rsuGrossAnnual === amt
+                          ? 'bg-sky-600 text-white border-sky-400 shadow'
+                          : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                      }`}
+                    >
+                      {amt === 0 ? '$0 (None)' : `$${amt / 1000}k`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-200 mb-1">
+                    Annual Gross RSU Value ($)
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-2 text-sky-400 text-xs font-bold">$</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000000}
+                      step={5000}
+                      value={inputs.annualRsuGross || ''}
+                      onChange={(e) => onChange({ annualRsuGross: Math.max(0, parseFloat(e.target.value) || 0) })}
+                      placeholder="e.g. 100000"
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg py-2 pl-7 pr-3 text-xs font-mono font-bold text-white focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-200 mb-1">
+                    Vesting Schedule
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5 bg-slate-900 p-1 rounded-lg border border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => onChange({ rsuVestSchedule: 'quarterly' })}
+                      className={`py-1.5 px-2 rounded-md text-xs font-bold transition-all ${
+                        rsuSchedule === 'quarterly'
+                          ? 'bg-sky-600 text-white shadow'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Quarterly (4×/yr)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChange({ rsuVestSchedule: 'monthly' })}
+                      className={`py-1.5 px-2 rounded-md text-xs font-bold transition-all ${
+                        rsuSchedule === 'monthly'
+                          ? 'bg-sky-600 text-white shadow'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Monthly (12×/yr)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bg-sky-950/40 border border-sky-800/40 rounded-xl p-2.5 flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-sky-400 tracking-wider block">
+                      Gross Per Vest ({rsuVestCount}×)
+                    </span>
+                    <span className="text-sm font-bold text-white font-mono">
+                      {rsuGrossAnnual > 0 ? `+$${rsuPerVestGross.toLocaleString()} / vest` : '$0 / vest'}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] text-slate-400 block">Sell-to-Cover Tax</span>
+                    <span className="text-xs font-mono font-bold text-rose-400">
+                      22% Fed + State/FICA
                     </span>
                   </div>
                 </div>

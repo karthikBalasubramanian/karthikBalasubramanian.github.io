@@ -9,10 +9,12 @@ export interface LifestyleExpenses {
 }
 
 export type AssetCategory = 'primary_home' | 'rentvest' | 'big_purchase';
+export type PropertyType = 'single_family' | 'townhouse' | 'condo' | 'multi_family';
 export type BigPurchasePreset = 'vehicle' | 'renovation' | 'second_home' | 'custom';
 
 export interface UserHousingInputs {
-  monthlyTakeHome: number; // Liquid net cash in hand per month
+  monthlyTakeHome: number; // Total liquid net cash in hand per month (Base + Bonus + RSU net)
+  monthlyRsuNet?: number; // Portion of monthlyTakeHome coming from vested RSU net cash
   payFrequency: 'monthly' | 'biweekly';
   state: string;
 
@@ -24,6 +26,7 @@ export interface UserHousingInputs {
   currentRent: number;
 
   // Mode 1: Primary Home Specs
+  propertyType?: PropertyType;
   zipCode: string;
   cityName?: string;
   targetBeds: number;
@@ -117,6 +120,12 @@ export interface HousePoorAnalysis {
   leftoverCashBufferBuy: number;
   housingNetPercentBuy: number;
   isHousePoorBuy: boolean;
+  housingRiskTier: 'comfortable' | 'hcol_stretch' | 'house_poor';
+
+  // RSU vs Base-Pay Stress Test
+  monthlyRsuNet: number;
+  baseMonthlyNetTakeHome: number;
+  baseOnlyLeftoverCashBufferBuy: number;
 
   // Renting metrics
   monthlyRentHousingCost: number;
