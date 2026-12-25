@@ -1,11 +1,38 @@
 import type { UserHousingInputs } from '../types';
-import { REDFIN_ZIP_DATA, STATE_DEFAULT_TAX_RATES } from '../data/zipDatabase';
-import { findCountyForZip } from '../data/countyAffordability';
+import { REDFIN_ZIP_DATA, STATE_DEFAULT_TAX_RATES, type RedfinZipRecord } from '../data/zipDatabase';
+import { findCountyForZip, type CountyAffordabilityRecord } from '../data/countyAffordability';
 import rawZipCoords from '../data/zipCoords.json' with { type: 'json' };
 import { computePropertyPiti, sumLifestyleExpenses } from './calculator';
 import { computeTopsisScores, findParetoOptimalIndices, selectWithMmr } from './mcdm';
 
 const ZIP_COORDS = rawZipCoords as Record<string, number[]>;
+
+/**
+ * Shared statistical outlier & liquidity gate used by both Rentvest and Nearby Home recommenders.
+ * Rejects thin, stale, or anomalous micro-ZIPs (e.g. 1-2 ranch/mobile-home sales skewing $/sqft or YoY).
+ */
+function getReliableCountyIfValidZip(zip: string, rec: RedfinZipRecord): CountyAffordabilityRecord | null {
+  if (!rec.city || !rec.state) return null;
+  if (rec.date && rec.date < '2026-09-01') return null;
+  if (!rec.medianPrice || rec.medianPrice < 150000 || !rec.ppsf || rec.ppsf < 75 || rec.ppsf > 1200) return null;
+  if (rec.yoy === undefined || rec.mos === undefined || rec.saleToList === undefined || rec.dom === undefined) return null;
+
+  // Reject noisy low-volume YoY swings, illiquid DOM/supply, and distorted implied home sizes
+  if (rec.yoy < -12 || rec.yoy > 15) return null;
+  if (rec.mos < 1.2 || rec.mos > 12) return null;
+  if (rec.dom < 7 || rec.dom > 130) return null;
+  if (rec.saleToList < 88 || rec.saleToList > 112) return null;
+
+  const impliedSqFt = rec.medianPrice / rec.ppsf;
+  if (impliedSqFt < 850 || impliedSqFt > 3200) return null;
+
+  // Require an active Redfin county and reject micro-ZIPs priced <45% of their own county's median
+  const county = findCountyForZip(zip);
+  if (!county || county.homesSold < 150) return null;
+  if (county.medianPrice > 0 && rec.medianPrice < county.medianPrice * 0.45) return null;
+
+  return county;
+}
 
 export type RentvestStrategy = 'balanced' | 'cashflow' | 'appreciation';
 export type NearbyPriority = 'balanced' | 'value' | 'commute';
@@ -114,18 +141,13 @@ export function recommendTopRentvestZips(
   const candidates: (RentvestRecommendation & { homesSold: number })[] = [];
 
   for (const [zip, rec] of Object.entries(REDFIN_ZIP_DATA)) {
-    if (!rec.city || !rec.state) continue;
     if (options.stateFilter !== 'ALL' && rec.state !== options.stateFilter) continue;
     if (rec.medianPrice < 160000 || rec.medianPrice > 950000) continue;
     if (options.maxPriceCap && rec.medianPrice > options.maxPriceCap) continue;
-    if (rec.ppsf < 75 || rec.ppsf > 900) continue;
-    if (rec.yoy === undefined || rec.mos === undefined || rec.saleToList === undefined || rec.dom === undefined) continue;
-    if (rec.yoy < -10 || rec.yoy > 18) continue;
-    if (rec.mos < 1.2 || rec.mos > 12) continue;
-    if (rec.dom < 5 || rec.dom > 150) continue;
+    if (rec.ppsf > 900) continue;
 
-    const county = findCountyForZip(zip);
-    if (!county || county.homesSold < 150) continue;
+    const county = getReliableCountyIfValidZip(zip, rec);
+    if (!county) continue;
 
     const stateInfo = STATE_DEFAULT_TAX_RATES[rec.state] || STATE_DEFAULT_TAX_RATES.OTHER;
     const taxRate = stateInfo.propertyTaxRate;
@@ -160,7 +182,7 @@ export function recommendTopRentvestZips(
 
     candidates.push({
       zip,
-      city: rec.city,
+      city: rec.city!,
       state: rec.state,
       countyName: county.name,
       medianPrice: price,
@@ -173,10 +195,10 @@ export function recommendTopRentvestZips(
       netMonthlyCarry,
       capRatePercent,
       cashOnCashPercent,
-      priceYoyPercent: rec.yoy,
-      medianDom: rec.dom,
-      saleToListRatio: rec.saleToList,
-      monthsOfSupply: rec.mos,
+      priceYoyPercent: rec.yoy!,
+      medianDom: rec.dom!,
+      saleToListRatio: rec.saleToList!,
+      monthsOfSupply: rec.mos!,
       valueScore: 0,
       isParetoOptimal: false,
       mlsUrl: `https://www.redfin.com/zipcode/${zip}`,
@@ -314,12 +336,8 @@ export function recommendNearbyAffordableZips(
 
   for (const [zip, rec] of Object.entries(REDFIN_ZIP_DATA)) {
     if (zip === cleanOrigin) continue;
-    if (!rec.city || !rec.state || !rec.medianPrice || rec.medianPrice < 120000 || !rec.ppsf || rec.ppsf < 60) continue;
-    if (rec.date && rec.date < '2026-09-01') continue;
-    // Filter out thin / erratic micro-ZIPs (e.g. 1-2 ranch sales causing -35% YoY or 4,500+ sqft implied median)
-    if (rec.yoy !== undefined && (rec.yoy < -18 || rec.yoy > 25)) continue;
-    const impliedMedianSqFt = rec.medianPrice / rec.ppsf;
-    if (impliedMedianSqFt < 700 || impliedMedianSqFt > 3500) continue;
+    const county = getReliableCountyIfValidZip(zip, rec);
+    if (!county) continue;
 
     const coord = ZIP_COORDS[zip];
     if (!coord) continue;
@@ -335,7 +353,7 @@ export function recommendNearbyAffordableZips(
 
     // Conservative spec-matched price:
     // - Scales UP (targetSqFt * ppsf) when user wants a larger home than the ZIP's median (avoids tiny downtown condo illusion)
-    // - Floors at rec.medianPrice when user wants a smaller home (avoids unrealistic land-free sub-median prices like $267k in the Bay Area)
+    // - Floors at rec.medianPrice when user wants a smaller home (avoids unrealistic land-free sub-median prices)
     const estimatedSpecPrice = Math.max(rec.medianPrice, Math.round(targetSqFt * rec.ppsf));
     const stateInfo = STATE_DEFAULT_TAX_RATES[rec.state] || STATE_DEFAULT_TAX_RATES.OTHER;
     const taxRate = stateInfo.propertyTaxRate;
@@ -365,13 +383,12 @@ export function recommendNearbyAffordableZips(
     const roadMiles = Math.max(2, dist * 1.25);
     const estCommuteMinLow = Math.max(8, Math.round((roadMiles / 42) * 60));
     const estCommuteMinHigh = Math.max(estCommuteMinLow + 5, Math.round((roadMiles / 24) * 60));
-    const county = findCountyForZip(zip);
 
     candidates.push({
       zip,
-      city: rec.city,
+      city: rec.city!,
       state: rec.state,
-      countyName: county?.name || null,
+      countyName: county.name,
       distanceMiles: Math.round(dist * 10) / 10,
       estCommuteMinLow,
       estCommuteMinHigh,
