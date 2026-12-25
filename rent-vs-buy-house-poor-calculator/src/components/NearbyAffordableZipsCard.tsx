@@ -3,22 +3,15 @@ import type { UserHousingInputs, HousePoorAnalysis } from '../types';
 import {
   recommendNearbyAffordableZips,
   type NearbyAffordableZip,
-  type NearbyPriority,
 } from '../utils/rentvestRecommender';
 import { fmtCurrency as fmt } from '../utils/formatters';
-import { Compass, MapPin, Car, GraduationCap, ExternalLink, ArrowDownRight, CheckCircle2, Scale, Sparkles, DollarSign } from 'lucide-react';
+import { Compass, MapPin, Car, GraduationCap, ExternalLink, ArrowDownRight, CheckCircle2, Sparkles } from 'lucide-react';
 
 interface NearbyAffordableZipsCardProps {
   inputs: UserHousingInputs;
   analysis: HousePoorAnalysis;
   onChange: (updated: Partial<UserHousingInputs>) => void;
 }
-
-const PRIORITIES: { id: NearbyPriority; label: string; icon: typeof Scale }[] = [
-  { id: 'balanced', label: 'Balanced (TOPSIS)', icon: Scale },
-  { id: 'value', label: 'Best Space / Value', icon: DollarSign },
-  { id: 'commute', label: 'Closest Commute', icon: Car },
-];
 
 export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> = ({
   inputs,
@@ -29,8 +22,6 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
   const [customOfficeZip, setCustomOfficeZip] = useState<string | null>(null);
   const [radiusMiles, setRadiusMiles] = useState<15 | 30 | 45 | 60 | 90>(45);
   const [limit, setLimit] = useState<5 | 10>(5);
-  const [priority, setPriority] = useState<NearbyPriority>('balanced');
-  const [includeStretch, setIncludeStretch] = useState<boolean>(false);
 
   const commuteZip = customOfficeZip ?? (inputs.zipCode || '95113');
 
@@ -40,10 +31,10 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
         originZip: commuteZip,
         radiusMiles,
         limit,
-        priority,
-        includeStretch,
+        priority: 'balanced',
+        includeStretch: false,
       }),
-    [inputs, commuteZip, radiusMiles, limit, priority, includeStretch]
+    [inputs, commuteZip, radiusMiles, limit]
   );
 
   if ((inputs.assetType || 'primary_home') !== 'primary_home') return null;
@@ -84,12 +75,12 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
               </h3>
               {originFound && (
                 <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-                  {totalFoundInRadius} Eligible • TOPSIS + MMR
+                  {totalFoundInRadius} Matching Areas
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-300">
-              Prices every ZIP to your <strong className="text-white">{targetSqFt.toLocaleString()} sqft</strong> target (`minSqFt × $/sqft`) under a safe <strong className="text-emerald-300 font-mono">{fmt(maxSafePiti)}/mo</strong> PITI cap (≤45% of net pay &amp; keeps your buffer), ranked by TOPSIS with MMR geographic diversity.
+              Matched to your <strong className="text-white">{targetSqFt.toLocaleString()} sqft ({inputs.targetBeds}bd/{inputs.targetBaths}ba)</strong> target within a safe <strong className="text-emerald-300 font-mono">{fmt(maxSafePiti)}/mo</strong> budget (≤45% of net pay, preserving your rainy-day cushion).
             </p>
           </div>
         </div>
@@ -139,42 +130,6 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
             ))}
           </div>
         </div>
-      </div>
-
-      {/* Priority Selector + Stretch Toggle */}
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
-          {PRIORITIES.map((p) => {
-            const Icon = p.icon;
-            const active = priority === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setPriority(p.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
-                  active ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{p.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setIncludeStretch(!includeStretch)}
-          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
-            includeStretch
-              ? 'bg-amber-950/70 text-amber-300 border-amber-700/60'
-              : 'bg-slate-950 text-slate-400 border-slate-800'
-          }`}
-          title="Include ZIPs within +10% of your strict safe PITI target"
-        >
-          {includeStretch ? '+10% Stretch On' : 'Strict Safe Budget (≤45% Net)'}
-        </button>
       </div>
 
       {/* Honest Commute Trade-Off Callout */}
@@ -244,7 +199,7 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
                 <th className="p-3 text-right">Est. {targetSqFt.toLocaleString()} sqft Price</th>
                 <th className="p-3 text-right">Est. Monthly PITI</th>
                 <th className="p-3 text-right">Buffer Left</th>
-                <th className="p-3 text-center">TOPSIS</th>
+                <th className="p-3 text-center">Match</th>
                 <th className="p-3 text-center">Explore</th>
                 <th className="p-3 text-right">Action</th>
               </tr>
@@ -269,7 +224,7 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
                         {rec.isParetoOptimal && (
                           <span
                             className="inline-flex items-center gap-0.5 text-[9px] font-mono bg-indigo-950 text-indigo-300 border border-indigo-700/60 px-1.5 py-0.5 rounded"
-                            title="Pareto-optimal: no other eligible ZIP is both closer and cheaper for your target size"
+                            title="Best trade-off: no closer area is more affordable for your target size"
                           >
                             <Sparkles className="w-2.5 h-2.5" /> Best Trade-Off
                           </span>
@@ -380,7 +335,7 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
       )}
 
       <p className="text-[10px] text-slate-400">
-        * Ranked via <strong>TOPSIS</strong> (multi-criteria closeness to ideal) + <strong>MMR</strong> (geographic diversity across distinct towns). <strong>Best Trade-Off</strong> flags Pareto-optimal ZIPs where no other eligible area is both closer and cheaper for your target size.
+        * Ranked automatically by affordability buffer, commute distance, and local value across distinct areas. Click <strong>Traffic</strong> for live rush-hour routes in Google Maps or <strong>Schools</strong> for GreatSchools ratings.
       </p>
     </div>
   );

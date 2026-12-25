@@ -146,7 +146,7 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
                 <th className="p-3 text-right">Cap Rate</th>
                 <th className="p-3 text-right">Price YoY</th>
                 <th className="p-3 text-right">Leverage (Supply / S:L)</th>
-                <th className="p-3 text-center">TOPSIS</th>
+                <th className="p-3 text-center">Score</th>
                 <th className="p-3 text-right">Action</th>
               </tr>
             </thead>
@@ -172,7 +172,7 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
                         {rec.isParetoOptimal && (
                           <span
                             className="inline-flex items-center gap-0.5 text-[9px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-700/60 px-1.5 py-0.5 rounded"
-                            title="Pareto-optimal: non-dominated trade-off across yield, appreciation, and monthly carry"
+                            title="Best balance of rental yield, price growth, and monthly cost"
                           >
                             <Sparkles className="w-2.5 h-2.5" /> Best Trade-Off
                           </span>
@@ -267,7 +267,7 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
       )}
 
       <p className="text-[10px] text-slate-400">
-        * Ranked via <strong>TOPSIS</strong> + <strong>MMR</strong> geographic diversity. Click <strong>Simulate</strong> on any ZIP to auto-fill its Redfin median price, state property tax rate, insurance, and estimated monthly rent below.
+        * Ranked automatically by rental yield, price growth, and buyer leverage across distinct cities. Click <strong>Simulate</strong> on any ZIP to auto-fill its Redfin median price, state property tax rate, insurance, and estimated monthly rent below.
       </p>
     </div>
   );
