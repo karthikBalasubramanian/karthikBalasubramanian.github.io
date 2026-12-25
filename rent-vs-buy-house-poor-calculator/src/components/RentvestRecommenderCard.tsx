@@ -50,6 +50,15 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
     });
   };
 
+  const getWhyRentvest = (rec: RentvestRecommendation): string => {
+    if (rec.netMonthlyCarry <= 0) return `Cashflow positive (+${fmt(-rec.netMonthlyCarry)}/mo)`;
+    if (rec.capRatePercent >= 5.0 && rec.priceYoyPercent >= 5) return `Strong yield (${rec.capRatePercent}% cap) & growth`;
+    if (rec.capRatePercent >= 5.0) return `High rental yield (${rec.capRatePercent}% cap)`;
+    if (rec.priceYoyPercent >= 8) return `Strong appreciation (+${rec.priceYoyPercent}% YoY)`;
+    if (rec.monthsOfSupply >= 5) return `Buyer leverage (${rec.monthsOfSupply} mos supply)`;
+    return `Low ${fmt(rec.netMonthlyCarry)}/mo top-up & steady growth`;
+  };
+
   return (
     <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 border border-indigo-500/40 rounded-2xl p-5 sm:p-6 shadow-2xl text-slate-100 space-y-5">
       {/* Header */}
@@ -146,7 +155,7 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
                 <th className="p-3 text-right">Cap Rate</th>
                 <th className="p-3 text-right">Price YoY</th>
                 <th className="p-3 text-right">Leverage (Supply / S:L)</th>
-                <th className="p-3 text-center">Score</th>
+                <th className="p-3">Why This Market</th>
                 <th className="p-3 text-right">Action</th>
               </tr>
             </thead>
@@ -218,10 +227,8 @@ export const RentvestRecommenderCard: React.FC<RentvestRecommenderCardProps> = (
                       <span className="text-[10px] text-slate-400 block">{rec.saleToListRatio}% S:L • {rec.medianDom}d</span>
                     </td>
 
-                    <td className="p-3 text-center">
-                      <span className="inline-block font-mono font-extrabold text-xs px-2.5 py-1 rounded-lg bg-indigo-950 text-indigo-200 border border-indigo-700/60">
-                        {rec.valueScore}
-                      </span>
+                    <td className="p-3 text-slate-300 text-[11px] font-medium">
+                      {getWhyRentvest(rec)}
                     </td>
 
                     <td className="p-3 text-right whitespace-nowrap">

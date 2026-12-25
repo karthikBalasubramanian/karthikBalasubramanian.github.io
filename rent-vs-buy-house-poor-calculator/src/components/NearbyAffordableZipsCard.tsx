@@ -57,6 +57,17 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
   const maxDist = recommendations.length > 0 ? Math.max(...recommendations.map((r) => r.distanceMiles)) : 0;
   const minTime = recommendations.length > 0 ? Math.min(...recommendations.map((r) => r.estCommuteMinLow)) : 0;
   const maxTime = recommendations.length > 0 ? Math.max(...recommendations.map((r) => r.estCommuteMinHigh)) : 0;
+  const lowestPpsf = recommendations.length > 0 ? Math.min(...recommendations.map((r) => r.ppsf)) : 0;
+  const highestBuffer = recommendations.length > 0 ? Math.max(...recommendations.map((r) => r.monthlyBufferLeft)) : 0;
+
+  const getWhyReason = (rec: NearbyAffordableZip): string => {
+    if (rec.distanceMiles <= minDist + 2) return 'Closest match for your home size';
+    if (rec.ppsf === lowestPpsf) return `Most space for your dollar ($${rec.ppsf}/sqft)`;
+    if (rec.monthlyBufferLeft === highestBuffer) return 'Biggest monthly cash cushion';
+    if ((rec.priceYoyPercent ?? 0) >= 4) return `Growing market (+${rec.priceYoyPercent}% YoY)`;
+    if ((rec.monthsOfSupply ?? 0) >= 5) return `Room to negotiate (${rec.monthsOfSupply} mos supply)`;
+    return `Balanced commute & $${rec.ppsf}/sqft value`;
+  };
 
   return (
     <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/30 border border-emerald-500/40 rounded-2xl p-5 sm:p-6 shadow-2xl text-slate-100 space-y-5">
@@ -199,7 +210,7 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
                 <th className="p-3 text-right">Est. {targetSqFt.toLocaleString()} sqft Price</th>
                 <th className="p-3 text-right">Est. Monthly PITI</th>
                 <th className="p-3 text-right">Buffer Left</th>
-                <th className="p-3 text-center">Match</th>
+                <th className="p-3">Why This Area</th>
                 <th className="p-3 text-center">Explore</th>
                 <th className="p-3 text-right">Action</th>
               </tr>
@@ -263,10 +274,8 @@ export const NearbyAffordableZipsCard: React.FC<NearbyAffordableZipsCardProps> =
                       +{fmt(rec.monthlyBufferLeft)}/mo
                     </td>
 
-                    <td className="p-3 text-center">
-                      <span className="inline-block font-mono font-extrabold text-xs px-2 py-0.5 rounded-lg bg-emerald-950 text-emerald-200 border border-emerald-700/60">
-                        {rec.topsisScore}
-                      </span>
+                    <td className="p-3 text-slate-300 text-[11px] font-medium">
+                      {getWhyReason(rec)}
                     </td>
 
                     <td className="p-3 text-center whitespace-nowrap">
