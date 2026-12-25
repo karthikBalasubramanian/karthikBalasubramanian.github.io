@@ -316,6 +316,10 @@ export function recommendNearbyAffordableZips(
     if (zip === cleanOrigin) continue;
     if (!rec.city || !rec.state || !rec.medianPrice || rec.medianPrice < 120000 || !rec.ppsf || rec.ppsf < 60) continue;
     if (rec.date && rec.date < '2026-09-01') continue;
+    // Filter out thin / erratic micro-ZIPs (e.g. 1-2 ranch sales causing -35% YoY or 4,500+ sqft implied median)
+    if (rec.yoy !== undefined && (rec.yoy < -18 || rec.yoy > 25)) continue;
+    const impliedMedianSqFt = rec.medianPrice / rec.ppsf;
+    if (impliedMedianSqFt < 700 || impliedMedianSqFt > 3500) continue;
 
     const coord = ZIP_COORDS[zip];
     if (!coord) continue;
@@ -329,8 +333,10 @@ export function recommendNearbyAffordableZips(
       lowestPpsfInRadius = rec.ppsf;
     }
 
-    // Price scaled to the user's requested minSqFt (prevents tiny downtown condos from masquerading as 1,800 sqft homes)
-    const estimatedSpecPrice = Math.round(targetSqFt * rec.ppsf);
+    // Conservative spec-matched price:
+    // - Scales UP (targetSqFt * ppsf) when user wants a larger home than the ZIP's median (avoids tiny downtown condo illusion)
+    // - Floors at rec.medianPrice when user wants a smaller home (avoids unrealistic land-free sub-median prices like $267k in the Bay Area)
+    const estimatedSpecPrice = Math.max(rec.medianPrice, Math.round(targetSqFt * rec.ppsf));
     const stateInfo = STATE_DEFAULT_TAX_RATES[rec.state] || STATE_DEFAULT_TAX_RATES.OTHER;
     const taxRate = stateInfo.propertyTaxRate;
 
