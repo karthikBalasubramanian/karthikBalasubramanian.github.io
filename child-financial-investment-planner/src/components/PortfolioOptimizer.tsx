@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { ParentInputs, InvestmentGoal, AllocationResult, AccountId } from '../types';
-import { ACCOUNT_DATA } from '../data/accountData';
-import { getGoalDefaultAllocations } from '../utils/financialCalculators';
+import { ACCOUNT_DATA, SCENARIO_RATES } from '../data/accountData';
+import {
+  getGoalDefaultAllocations,
+  getMonthlyNeededForTargetFV,
+  rebalanceAllocations,
+} from '../utils/financialCalculators';
 import { fmtCurrency as formatCurrency, ACCOUNT_HEX_COLORS, DARK_TOOLTIP_STYLE } from '../utils/formatters';
 import { ResponsiveContainer, PieChart as RePieChart, Pie, Cell, Tooltip } from 'recharts';
 import {
@@ -84,6 +88,15 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
 
   const totalMonthlyEquivalent = inputs.monthlyContribution + inputs.yearlyLumpSum / 12;
   const totalAnnualEquivalent = totalMonthlyEquivalent * 12;
+  const yearsTo18 = Math.max(1, 18 - inputs.childCurrentAge);
+  const monthlyFor529Rollover = Math.ceil(
+    getMonthlyNeededForTargetFV(35000, SCENARIO_RATES.moderate.cagr, yearsTo18)
+  );
+  const maxTrumpMonthly = Math.round(5000 / 12); // $417/mo ($5,000/yr cap)
+  const strategyDefaults = getGoalDefaultAllocations(inputs.primaryGoal, inputs.childEarnedIncome);
+  const isCustomized = (Object.keys(ACCOUNT_DATA) as AccountId[]).some(
+    (id) => (inputs.customAllocations[id] || 0) !== (strategyDefaults[id] || 0)
+  );
   const pieData = allocationResults
     .filter((r) => r.percentage > 0)
     .map((r) => ({
@@ -126,8 +139,14 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
   ];
 
   const handleCustomSliderChange = (accId: AccountId, val: number) => {
-    const updated = { ...inputs.customAllocations, [accId]: val };
+    const updated = rebalanceAllocations(inputs.customAllocations, accId, val, inputs.childEarnedIncome);
     onUpdateInputs({ customAllocations: updated });
+  };
+
+  const handleSetAccountTargetMonthly = (accId: AccountId, targetMonthly: number) => {
+    if (totalMonthlyEquivalent <= 0) return;
+    const neededPct = Math.min(100, Math.max(1, Math.round((targetMonthly / totalMonthlyEquivalent) * 100)));
+    handleCustomSliderChange(accId, neededPct);
   };
 
   const handleGoalChange = (goal: InvestmentGoal) => {
@@ -425,13 +444,13 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                 </p>
               </div>
 
-              {customSum !== 100 && (
+              {isCustomized && (
                 <button
                   id="reset-auto-button"
                   onClick={handleResetToAuto}
                   className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 underline font-medium"
                 >
-                  <RotateCcw className="w-3 h-3" /> Reset to Auto
+                  <RotateCcw className="w-3 h-3" /> Reset to Strategy Defaults
                 </button>
               )}
             </div>
@@ -548,20 +567,71 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                           style={{ width: `${res.percentage}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between gap-3 text-[11px] text-slate-400">
-                        <span>Adjust manual %:</span>
+                      <div className="flex items-center justify-between gap-3 text-[11px] text-slate-400 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span>Tweak % (auto-rebalances):</span>
+                          {res.accountId === '529_plan' && totalMonthlyEquivalent > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetAccountTargetMonthly('529_plan', monthlyFor529Rollover)}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all"
+                              title={`Sets 529 to ~${formatCurrency(monthlyFor529Rollover)}/mo to reach $35,000 by Age 18 at 7.5% CAGR`}
+                            >
+                              Target $35k Rollover (~{formatCurrency(monthlyFor529Rollover)}/mo)
+                            </button>
+                          )}
+                          {res.accountId === 'trump_account' && totalMonthlyEquivalent > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetAccountTargetMonthly('trump_account', maxTrumpMonthly)}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-all"
+                              title="Allocates up to $417/mo ($5,000/yr cap) while keeping the rest in your chosen strategy"
+                            >
+                              Max $5k/yr ({formatCurrency(Math.min(maxTrumpMonthly, Math.round(totalMonthlyEquivalent)))}/mo)
+                            </button>
+                          )}
+                        </div>
                         <input
                           id={`custom-slider-${res.accountId}`}
                           type="range"
                           min="0"
                           max="100"
-                          step="5"
+                          step="1"
                           value={inputs.customAllocations[res.accountId] ?? res.percentage}
                           onChange={(e) => handleCustomSliderChange(res.accountId, Number(e.target.value))}
                           className="flex-1 max-w-[160px] accent-indigo-600 cursor-pointer"
                         />
                       </div>
                     </div>
+
+                    {/* Live Cap / Target Status Indicator */}
+                    {res.accountId === '529_plan' && res.monthlyAmount > 0 && (
+                      <div className={`text-[10px] font-semibold px-2.5 py-1 rounded-lg border ${
+                        res.projectedAge18Moderate >= 35000
+                          ? 'bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60'
+                          : 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}>
+                        {res.projectedAge18Moderate >= 35000
+                          ? `✓ Clears $35,000 SECURE 2.0 Roth rollover floor by Age 18 (${formatCurrency(res.projectedAge18Moderate)} projected)`
+                          : `Needs ~${formatCurrency(monthlyFor529Rollover)}/mo to reach the $35,000 Roth rollover floor by Age 18`}
+                      </div>
+                    )}
+                    {res.accountId === 'trump_account' && res.annualAmount > 0 && (
+                      <div className={`text-[10px] font-semibold px-2.5 py-1 rounded-lg border ${
+                        res.annualAmount > 5000
+                          ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                          : 'bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}>
+                        {res.annualAmount > 5000
+                          ? `⚠️ Exceeds $5,000/yr cap (${formatCurrency(res.annualAmount)}/yr) — click "Max $5k/yr" to cap it and shift overflow elsewhere`
+                          : `${formatCurrency(res.annualAmount)} / $5,000 annual cap (${Math.min(100, Math.round((res.annualAmount / 5000) * 100))}% funded)`}
+                      </div>
+                    )}
+                    {res.accountId === 'coverdell_esa' && res.annualAmount > 2000 && (
+                      <div className="text-[10px] font-semibold px-2.5 py-1 rounded-lg border bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800">
+                        ⚠️ Exceeds $2,000/yr Coverdell ESA limit ({formatCurrency(res.annualAmount)}/yr)
+                      </div>
+                    )}
 
                     {/* Recommendation Reason & Impact */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">

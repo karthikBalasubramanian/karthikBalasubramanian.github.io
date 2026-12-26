@@ -47,6 +47,73 @@ export function getGoalDefaultAllocations(
 }
 
 /**
+ * Inverse of calculateFV: monthly contribution needed from $0 principal to reach targetFv in `years` at `annualRate`.
+ */
+export function getMonthlyNeededForTargetFV(targetFv: number, annualRate: number, years: number): number {
+  if (years <= 0 || targetFv <= 0) return targetFv;
+  const i = annualRate / 12;
+  const n = years * 12;
+  if (i === 0) return targetFv / n;
+  return targetFv / ((Math.pow(1 + i, n) - 1) / i);
+}
+
+/**
+ * Updates one account's percentage to `nextVal` (0-100) and proportionally rebalances the remaining
+ * accounts so the total always sums to exactly 100% without discarding user tweaks.
+ */
+export function rebalanceAllocations(
+  current: Record<AccountId, number>,
+  changedId: AccountId,
+  nextVal: number,
+  childEarnedIncome: number
+): Record<AccountId, number> {
+  const clamped = Math.min(100, Math.max(0, Math.round(nextVal)));
+  const remainingTarget = 100 - clamped;
+  const allIds = Object.keys(ACCOUNT_DATA) as AccountId[];
+  const otherIds = allIds.filter((id) => id !== changedId);
+
+  const out: Record<AccountId, number> = { ...current, [changedId]: clamped };
+
+  if (remainingTarget === 0) {
+    otherIds.forEach((id) => {
+      out[id] = 0;
+    });
+    return out;
+  }
+
+  let pool = otherIds.filter((id) => (current[id] || 0) > 0);
+  if (pool.length === 0) {
+    pool = otherIds.filter((id) => {
+      if (id === 'custodial_roth_ira' && childEarnedIncome <= 0) return false;
+      return id === '529_plan' || id === 'trump_account' || id === 'utma_ugma';
+    });
+  }
+
+  const poolSum = pool.reduce((sum, id) => sum + (current[id] || 0), 0);
+  let assigned = 0;
+
+  otherIds.forEach((id) => {
+    out[id] = 0;
+  });
+
+  pool.forEach((id, idx) => {
+    if (idx === pool.length - 1) {
+      out[id] = Math.max(0, remainingTarget - assigned);
+    } else {
+      const share =
+        poolSum > 0
+          ? Math.round((remainingTarget * (current[id] || 0)) / poolSum)
+          : Math.round(remainingTarget / pool.length);
+      const bounded = Math.min(remainingTarget - assigned, Math.max(0, share));
+      out[id] = bounded;
+      assigned += bounded;
+    }
+  });
+
+  return out;
+}
+
+/**
  * Calculates optimal account distribution percentages and dollar amounts
  */
 export function calculateOptimalAllocation(inputs: ParentInputs): AllocationResult[] {
@@ -54,14 +121,13 @@ export function calculateOptimalAllocation(inputs: ParentInputs): AllocationResu
   const totalMonthlyEquivalent = monthlyContribution + yearlyLumpSum / 12;
 
   const customSum = Object.values(customAllocations).reduce((a: number, b: number) => a + b, 0);
-  const useCustom = Math.abs(customSum - 100) < 0.1;
   const goalDefaults = getGoalDefaultAllocations(primaryGoal, childEarnedIncome);
 
   const results: AllocationResult[] = [];
 
   (Object.keys(ACCOUNT_DATA) as AccountId[]).forEach((id) => {
     const acc = ACCOUNT_DATA[id];
-    const pct = useCustom ? customAllocations[id] || 0 : goalDefaults[id] || 0;
+    const pct = customSum > 0 ? ((customAllocations[id] || 0) / customSum) * 100 : goalDefaults[id] || 0;
 
     const monthlyAmount = Math.round((totalMonthlyEquivalent * pct) / 100);
     const annualAmount = monthlyAmount * 12;
@@ -123,7 +189,6 @@ export function generateYearlyProjections(inputs: ParentInputs): YearProjectionR
   const totalMonthly = monthlyContribution + yearlyLumpSum / 12;
 
   const customSum = Object.values(customAllocations).reduce((a: number, b: number) => a + b, 0);
-  const useCustom = Math.abs(customSum - 100) < 0.1;
   const goalDefaults = getGoalDefaultAllocations(primaryGoal, childEarnedIncome);
 
   const rows: YearProjectionRow[] = [];
@@ -155,7 +220,7 @@ export function generateYearlyProjections(inputs: ParentInputs): YearProjectionR
     // Update each account (Year 0 starts at $0; each subsequent year compounds 1 year with monthly contributions if age <= 18)
     if (yearsElapsed > 0) {
       (Object.keys(ACCOUNT_DATA) as AccountId[]).forEach((id) => {
-        const pct = useCustom ? customAllocations[id] || 0 : goalDefaults[id] || 0;
+        const pct = customSum > 0 ? ((customAllocations[id] || 0) / customSum) * 100 : goalDefaults[id] || 0;
         const accMonthly = isContributingYear ? (totalMonthly * pct) / 100 : 0;
 
         accountBalances[id].conservative = calculateFV(
