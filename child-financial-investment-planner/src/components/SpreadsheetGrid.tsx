@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ParentInputs, SpreadsheetCell, YearProjectionRow } from '../types';
 import { buildSpreadsheetGrid } from '../utils/financialCalculators';
+import { fmtCurrency } from '../utils/formatters';
 import { Download, Table, Edit3, Calculator, Sparkles, Filter } from 'lucide-react';
 
 interface SpreadsheetGridProps {
@@ -25,7 +26,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   const formatValue = (val: number | string, unit: string) => {
     if (typeof val === 'number') {
       if (unit === 'currency') {
-        return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
+        return fmtCurrency(val);
       }
       if (unit === 'percent') {
         return `${val}%`;

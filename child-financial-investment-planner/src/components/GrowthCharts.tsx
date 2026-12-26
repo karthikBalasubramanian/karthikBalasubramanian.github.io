@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { YearProjectionRow, ParentInputs } from '../types';
 import { SCENARIO_RATES } from '../data/accountData';
+import { fmtCurrency as formatCurrency, fmtCompactCurrency, DARK_TOOLTIP_STYLE, ACCOUNT_HEX_COLORS } from '../utils/formatters';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -28,11 +29,11 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
 
   const filteredProjections = projections.filter((p) => p.age <= maxAgeHorizon);
 
-  const formatCurrency = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
-
   const age18Row = projections.find((p) => p.age === 18) || projections[projections.length - 1];
+  const age30Row = projections.find((p) => p.age === 30) || projections[projections.length - 1];
   const age60Row = projections.find((p) => p.age === 60) || projections[projections.length - 1];
+  const activeHorizonRow =
+    maxAgeHorizon === 18 ? age18Row : maxAgeHorizon === 30 ? age30Row : age60Row;
 
   // Prepare data for Recharts
   const chartData = filteredProjections.map((p) => ({
@@ -114,11 +115,9 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
               Conservative (5.0% CAGR)
             </div>
             <div className="text-xl font-bold font-mono text-slate-900 dark:text-white mt-1">
-              {formatCurrency(
-                maxAgeHorizon === 18 ? age18Row.conservativeBalance : age60Row.conservativeBalance
-              )}
+              {formatCurrency(activeHorizonRow.conservativeBalance)}
             </div>
-            <p className="text-[11px] text-slate-400 mt-0.5">Bond &amp; stable index returns</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">At Age {maxAgeHorizon} • Bond &amp; stable index returns</p>
           </div>
 
           <div className="bg-indigo-50/80 dark:bg-indigo-950/40 p-4 rounded-xl border border-indigo-100 dark:border-indigo-900/50">
@@ -126,11 +125,9 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
               Moderate Baseline (7.5% CAGR)
             </div>
             <div className="text-xl font-extrabold font-mono text-indigo-900 dark:text-indigo-300 mt-1">
-              {formatCurrency(
-                maxAgeHorizon === 18 ? age18Row.moderateBalance : age60Row.moderateBalance
-              )}
+              {formatCurrency(activeHorizonRow.moderateBalance)}
             </div>
-            <p className="text-[11px] text-indigo-600 dark:text-indigo-400 mt-0.5">Balanced S&amp;P 500 index portfolio</p>
+            <p className="text-[11px] text-indigo-600 dark:text-indigo-400 mt-0.5">At Age {maxAgeHorizon} • Balanced S&amp;P 500 portfolio</p>
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
@@ -138,11 +135,9 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
               Optimistic (10.0% CAGR)
             </div>
             <div className="text-xl font-bold font-mono text-slate-900 dark:text-white mt-1">
-              {formatCurrency(
-                maxAgeHorizon === 18 ? age18Row.optimisticBalance : age60Row.optimisticBalance
-              )}
+              {formatCurrency(activeHorizonRow.optimisticBalance)}
             </div>
-            <p className="text-[11px] text-slate-400 mt-0.5">Historical U.S. stock average</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">At Age {maxAgeHorizon} • Historical U.S. stock average</p>
           </div>
         </div>
       </div>
@@ -209,12 +204,12 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
                 <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
                 <XAxis dataKey="age" tick={{ fontSize: 11 }} />
                 <YAxis
-                  tickFormatter={(val) => `$${(val / 1000).toFixed(0)}k`}
+                  tickFormatter={fmtCompactCurrency}
                   tick={{ fontSize: 11 }}
                 />
                 <Tooltip
                   formatter={(value: any) => [formatCurrency(Number(value)), '']}
-                  contentStyle={{ backgroundColor: '#0f172a', borderRadius: '12px', border: 'none', color: '#fff', fontSize: '12px' }}
+                  contentStyle={DARK_TOOLTIP_STYLE}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
                 <Area
@@ -263,12 +258,12 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
                 <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
                 <XAxis dataKey="age" tick={{ fontSize: 11 }} />
                 <YAxis
-                  tickFormatter={(val) => `$${(val / 1000).toFixed(0)}k`}
+                  tickFormatter={fmtCompactCurrency}
                   tick={{ fontSize: 11 }}
                 />
                 <Tooltip
                   formatter={(value: any) => [formatCurrency(Number(value)), '']}
-                  contentStyle={{ backgroundColor: '#0f172a', borderRadius: '12px', border: 'none', color: '#fff', fontSize: '12px' }}
+                  contentStyle={DARK_TOOLTIP_STYLE}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
                 <Area
@@ -297,18 +292,18 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
                 <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
                 <XAxis dataKey="age" tick={{ fontSize: 11 }} />
                 <YAxis
-                  tickFormatter={(val) => `$${(val / 1000).toFixed(0)}k`}
+                  tickFormatter={fmtCompactCurrency}
                   tick={{ fontSize: 11 }}
                 />
                 <Tooltip
                   formatter={(value: any) => [formatCurrency(Number(value)), '']}
-                  contentStyle={{ backgroundColor: '#0f172a', borderRadius: '12px', border: 'none', color: '#fff', fontSize: '12px' }}
+                  contentStyle={DARK_TOOLTIP_STYLE}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }} />
-                <Bar dataKey="Plan529" stackId="a" fill="#10b981" name="529 Plan" />
-                <Bar dataKey="TrumpAccount" stackId="a" fill="#f59e0b" name="Trump Account" />
-                <Bar dataKey="CustodialRoth" stackId="a" fill="#8b5cf6" name="Custodial Roth IRA" />
-                <Bar dataKey="UTMA" stackId="a" fill="#3b82f6" name="UTMA/UGMA" />
+                <Bar dataKey="Plan529" stackId="a" fill={ACCOUNT_HEX_COLORS['529_plan']} name="529 Plan" />
+                <Bar dataKey="TrumpAccount" stackId="a" fill={ACCOUNT_HEX_COLORS.trump_account} name="Trump Account" />
+                <Bar dataKey="CustodialRoth" stackId="a" fill={ACCOUNT_HEX_COLORS.custodial_roth_ira} name="Custodial Roth IRA" />
+                <Bar dataKey="UTMA" stackId="a" fill={ACCOUNT_HEX_COLORS.utma_ugma} name="UTMA/UGMA" />
               </BarChart>
             </ResponsiveContainer>
           )}

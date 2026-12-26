@@ -1,38 +1,68 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { ParentInputs } from '../types';
+import { fmtCurrency as formatCurrency, fmtCompactCurrency, DARK_TOOLTIP_STYLE, ACCOUNT_HEX_COLORS } from '../utils/formatters';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from 'recharts';
 import {
   ShieldCheck,
   Zap,
   ArrowRight,
   TrendingUp,
-  DollarSign,
-  Info,
-  Sparkles,
   CheckCircle,
-  HelpCircle,
   BookOpen,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 
 interface RolloverMaximizerProps {
   inputs: ParentInputs;
+  projected529At18?: number;
+  projectedTrumpAt18?: number;
 }
 
-export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({ inputs }) => {
-  const [rollover529Amount, setRollover529Amount] = useState<number>(35000);
-  const [trumpAge18Balance, setTrumpAge18Balance] = useState<number>(175000);
+export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
+  inputs,
+  projected529At18 = 0,
+  projectedTrumpAt18 = 0,
+}) => {
+  const default529 = Math.min(35000, Math.max(5000, Math.round((projected529At18 || 35000) / 1000) * 1000));
+  const defaultTrump = Math.min(300000, Math.max(50000, Math.round((projectedTrumpAt18 || 175000) / 5000) * 5000));
+
+  const [rollover529Amount, setRollover529Amount] = useState<number>(default529);
+  const [trumpAge18Balance, setTrumpAge18Balance] = useState<number>(defaultTrump);
   const [growthRate, setGrowthRate] = useState<number>(7.5);
 
-  const formatCurrency = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
-
   const yearsToCompounding60 = 60 - 18; // 42 years from age 18 to 60
+  const growthMultiplier = Math.pow(1 + growthRate / 100, yearsToCompounding60);
 
   // 529 Roth Rollover Growth
-  const projected529RothAt60 = rollover529Amount * Math.pow(1 + growthRate / 100, yearsToCompounding60);
+  const projected529RothAt60 = rollover529Amount * growthMultiplier;
 
   // Trump Account IRA Growth
-  const projectedTrumpAt60 = trumpAge18Balance * Math.pow(1 + growthRate / 100, yearsToCompounding60);
+  const projectedTrumpAt60 = trumpAge18Balance * growthMultiplier;
+
+  // Year-by-year visual compounding curve (Age 18 -> 60)
+  const rolloverCurveData = useMemo(() => {
+    const rows = [];
+    for (let age = 18; age <= 60; age += 3) {
+      const yrs = age - 18;
+      const factor = Math.pow(1 + growthRate / 100, yrs);
+      rows.push({
+        age: `Age ${age}`,
+        Roth529: Math.round(rollover529Amount * factor),
+        TrumpIRA: Math.round(trumpAge18Balance * factor),
+      });
+    }
+    return rows;
+  }, [rollover529Amount, trumpAge18Balance, growthRate]);
 
   return (
     <div className="space-y-8">
@@ -78,6 +108,93 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({ inputs }) 
           >
             10.0% (Optimistic)
           </button>
+          {(projected529At18 > 0 || projectedTrumpAt18 > 0) && (
+            <button
+              type="button"
+              onClick={() => {
+                setRollover529Amount(default529);
+                setTrumpAge18Balance(defaultTrump);
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal-600/15 text-teal-700 dark:text-teal-300 border border-teal-500/40 hover:bg-teal-600/25 transition-all"
+              title={`Sync with your Age 18 projections (529: ${formatCurrency(projected529At18)}, Trump: ${formatCurrency(projectedTrumpAt18)})`}
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Sync My Plan
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Visual 3-Step Rollover Pipeline & Compounding Curve (Age 18 -> 60) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xs space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Visual Rollover Pipeline: Age {inputs.childCurrentAge} → Age 18 Gate → Age 60 Compounding
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              At {growthRate}% CAGR, every $1 rolled over at Age 18 multiplies <strong className="font-mono text-indigo-600 dark:text-indigo-400">{growthMultiplier.toFixed(1)}×</strong> by Age 60.
+            </p>
+          </div>
+          <span className="text-xs font-mono font-bold px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 self-start sm:self-auto">
+            Combined Age 60: {formatCurrency(projected529RothAt60 + projectedTrumpAt60)}
+          </span>
+        </div>
+
+        {/* 3-Step Visual Flow */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-stretch text-xs">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1.5">
+            <span className="text-[10px] font-mono font-bold uppercase text-slate-400">Step 1 • Ages {inputs.childCurrentAge}–18</span>
+            <div className="font-bold text-slate-900 dark:text-white">Fund Tax-Advantaged Seed</div>
+            <div className="font-mono text-indigo-600 dark:text-indigo-400">529 Unused: {formatCurrency(rollover529Amount)}</div>
+            <div className="font-mono text-amber-600 dark:text-amber-400">Trump Acct: {formatCurrency(trumpAge18Balance)}</div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 space-y-1.5 flex flex-col justify-between">
+            <div>
+              <span className="text-[10px] font-mono font-bold uppercase text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                Step 2 • Age 18–22 Gate <ArrowRight className="w-3 h-3" />
+              </span>
+              <div className="font-bold text-slate-900 dark:text-white mt-0.5">Tax-Free Conversion / Rollover</div>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              529 rolls into Roth IRA (up to $35k, 15-yr rule); Trump Account converts to IRA at 18 with zero penalty.
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 space-y-1.5">
+            <span className="text-[10px] font-mono font-bold uppercase text-emerald-600 dark:text-emerald-400">Step 3 • Age 60 (42 Yrs)</span>
+            <div className="font-bold text-slate-900 dark:text-white">Compounded Retirement Nest Egg</div>
+            <div className="font-mono font-extrabold text-indigo-600 dark:text-indigo-300">529 Roth: {formatCurrency(projected529RothAt60)}</div>
+            <div className="font-mono font-extrabold text-amber-600 dark:text-amber-300">Trump IRA: {formatCurrency(projectedTrumpAt60)}</div>
+          </div>
+        </div>
+
+        {/* Age 18 -> 60 Visual Growth Chart */}
+        <div className="h-56 w-full pt-2">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={rolloverCurveData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.25} />
+              <XAxis dataKey="age" tick={{ fontSize: 11, fill: '#94a3b8' }} />
+              <YAxis
+                tickFormatter={fmtCompactCurrency}
+                tick={{ fontSize: 11, fill: '#94a3b8' }}
+                width={58}
+              />
+              <Tooltip
+                formatter={(value: number, name: string) => [
+                  formatCurrency(value),
+                  name === 'Roth529' ? '529 → Roth IRA (Tax-Free)' : 'Trump Account → IRA',
+                ]}
+                contentStyle={DARK_TOOLTIP_STYLE}
+              />
+              <Legend
+                formatter={(val) => (val === 'Roth529' ? '529 → Roth IRA' : 'Trump Account → IRA')}
+                wrapperStyle={{ fontSize: '12px' }}
+              />
+              <Area type="monotone" dataKey="TrumpIRA" stackId="1" stroke={ACCOUNT_HEX_COLORS.trump_account} fill={ACCOUNT_HEX_COLORS.trump_account} fillOpacity={0.25} strokeWidth={2} />
+              <Area type="monotone" dataKey="Roth529" stackId="1" stroke={ACCOUNT_HEX_COLORS['529_plan']} fill={ACCOUNT_HEX_COLORS['529_plan']} fillOpacity={0.35} strokeWidth={2} />
+            </AreaChart>
+          </ResponsiveContainer>
         </div>
       </div>
 

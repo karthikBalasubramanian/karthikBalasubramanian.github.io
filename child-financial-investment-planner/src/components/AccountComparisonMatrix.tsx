@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ACCOUNT_DATA } from '../data/accountData';
 import { AccountId } from '../types';
+import { ACCOUNT_HEX_COLORS } from '../utils/formatters';
 import {
   Check,
   X,
@@ -15,6 +16,15 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+
+const QUADRANT_POSITIONS: Record<AccountId, { x: number; y: number; tag: string }> = {
+  '529_plan': { x: 26, y: 85, tag: 'Education + $35k Roth' },
+  coverdell_esa: { x: 22, y: 58, tag: 'K-12 & College ($2k cap)' },
+  trump_account: { x: 52, y: 76, tag: 'IRA at Age 18 ($5k cap)' },
+  custodial_roth_ira: { x: 78, y: 88, tag: 'Earned Income Required' },
+  utma_ugma: { x: 78, y: 42, tag: 'Child Control at 18–21' },
+  taxable_brokerage: { x: 84, y: 20, tag: 'Parent Control Anytime' },
+};
 
 export const AccountComparisonMatrix: React.FC = () => {
   const [selectedAccountId, setSelectedAccountId] = useState<AccountId>('529_plan');
@@ -31,6 +41,13 @@ export const AccountComparisonMatrix: React.FC = () => {
 
   const selectedAcc = ACCOUNT_DATA[selectedAccountId];
 
+  const handleSelectAccount = (accId: AccountId) => {
+    setSelectedAccountId(accId);
+    setTimeout(() => {
+      document.getElementById('deep-dive-inspector')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 50);
+  };
+
   return (
     <div className="space-y-8">
       {/* Overview Banner */}
@@ -45,6 +62,84 @@ export const AccountComparisonMatrix: React.FC = () => {
           <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm mt-1.5 leading-relaxed">
             Every child account has unique rules, tax advantages, and lifetime rollover options. Compare limits, tax treatments, age of control, and rollover strategies below to find your optimal mix.
           </p>
+        </div>
+      </div>
+
+      {/* Visual 2x2 Trade-Off Map: Tax Advantage vs. Spending Flexibility */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+              <Scale className="w-4 h-4 text-indigo-500" /> Visual Trade-Off Map: Tax Advantage vs. Spending Flexibility
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Click any account bubble to inspect its rules below. Combining a top-left tax shield with a right-side flexible account gives the best of both worlds.
+            </p>
+          </div>
+        </div>
+
+        <div className="relative w-full h-72 sm:h-80 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 overflow-hidden">
+          {/* Quadrant Grid & Labels */}
+          <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 pointer-events-none">
+            <div className="border-r border-b border-dashed border-slate-200 dark:border-slate-800 p-3 flex items-start justify-start">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-500/70">
+                Tax-Free Education
+              </span>
+            </div>
+            <div className="border-b border-dashed border-slate-200 dark:border-slate-800 p-3 flex items-start justify-end">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-500/80">
+                Max Tax-Free Wealth
+              </span>
+            </div>
+            <div className="border-r border-dashed border-slate-200 dark:border-slate-800 p-3 flex items-end justify-start">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400/70">
+                Restricted &amp; Lower Shield
+              </span>
+            </div>
+            <div className="p-3 flex items-end justify-end">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-sky-500/80">
+                Spend On Anything (Home, Car, Biz)
+              </span>
+            </div>
+          </div>
+
+          {/* Axis Captions */}
+          <span className="absolute left-2 top-1/2 -translate-y-1/2 -rotate-90 origin-left text-[10px] font-bold uppercase tracking-wider text-slate-400 pointer-events-none">
+            Tax Advantage ↑
+          </span>
+          <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[10px] font-bold uppercase tracking-wider text-slate-400 pointer-events-none">
+            Spending Flexibility →
+          </span>
+
+          {/* Interactive Account Bubbles */}
+          {accounts.map((acc) => {
+            const pos = QUADRANT_POSITIONS[acc.id];
+            const isSelected = selectedAccountId === acc.id;
+            return (
+              <button
+                key={acc.id}
+                type="button"
+                onClick={() => handleSelectAccount(acc.id)}
+                style={{ left: `${pos.x}%`, bottom: `${pos.y}%` }}
+                className={`absolute -translate-x-1/2 translate-y-1/2 px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer shadow-sm ${
+                  isSelected
+                    ? 'bg-slate-900 text-white border-white ring-2 ring-indigo-500 scale-105 z-20'
+                    : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-slate-300 dark:border-slate-700 hover:scale-105 z-10'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: ACCOUNT_HEX_COLORS[acc.id] }}
+                  />
+                  <span className="text-[11px] font-bold">{acc.shortName}</span>
+                </div>
+                <span className={`block text-[9px] whitespace-nowrap ${isSelected ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>
+                  {pos.tag}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -106,12 +201,7 @@ export const AccountComparisonMatrix: React.FC = () => {
             <div
               key={acc.id}
               id={`account-card-${acc.id}`}
-              onClick={() => {
-                setSelectedAccountId(acc.id);
-                setTimeout(() => {
-                  document.getElementById('deep-dive-inspector')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }, 50);
-              }}
+              onClick={() => handleSelectAccount(acc.id)}
               className={`cursor-pointer rounded-xl p-5 border transition-all duration-200 relative flex flex-col justify-between ${
                 isSelected
                   ? 'bg-white dark:bg-slate-900 border-indigo-600 dark:border-indigo-500 shadow-sm ring-2 ring-indigo-500/20'
@@ -327,12 +417,7 @@ export const AccountComparisonMatrix: React.FC = () => {
             {accounts.map((acc) => (
               <tr
                 key={acc.id}
-                onClick={() => {
-                  setSelectedAccountId(acc.id);
-                  setTimeout(() => {
-                    document.getElementById('deep-dive-inspector')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                  }, 50);
-                }}
+                onClick={() => handleSelectAccount(acc.id)}
                 className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
               >
                 <td className="px-4 py-3.5 font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-2">

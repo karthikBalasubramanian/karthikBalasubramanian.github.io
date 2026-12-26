@@ -1,18 +1,18 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ParentInputs, InvestmentGoal, AllocationResult, AccountId } from '../types';
 import { ACCOUNT_DATA } from '../data/accountData';
-import { calculateOptimalAllocation } from '../utils/financialCalculators';
+import { getGoalDefaultAllocations } from '../utils/financialCalculators';
+import { fmtCurrency as formatCurrency, ACCOUNT_HEX_COLORS, DARK_TOOLTIP_STYLE } from '../utils/formatters';
+import { ResponsiveContainer, PieChart as RePieChart, Pie, Cell, Tooltip } from 'recharts';
 import {
   Sliders,
   Sparkles,
   PieChart,
-  CheckCircle2,
   AlertCircle,
-  HelpCircle,
-  DollarSign,
-  TrendingUp,
   RotateCcw,
   ExternalLink,
+  Milestone,
+  ArrowRight,
 } from 'lucide-react';
 
 interface PortfolioOptimizerProps {
@@ -21,16 +21,80 @@ interface PortfolioOptimizerProps {
   allocationResults: AllocationResult[];
 }
 
+const LIFE_STAGES: {
+  id: string;
+  ageRange: string;
+  title: string;
+  purpose: string;
+  accounts: AccountId[];
+  watchout: string;
+  recommendedGoal: InvestmentGoal;
+  recommendedGoalLabel: string;
+}[] = [
+  {
+    id: 'k12',
+    ageRange: 'Ages 0–17',
+    title: 'K-12 & Early Setup',
+    purpose: 'Private K-12 tuition ($10k/yr), tutoring, and starting the 15-year 529 clock early.',
+    accounts: ['529_plan', 'coverdell_esa'],
+    watchout: 'Open a 529 early — the 15-year SECURE 2.0 Roth rollover clock starts at account opening.',
+    recommendedGoal: 'education_focused',
+    recommendedGoalLabel: 'Education Strategy',
+  },
+  {
+    id: 'college',
+    ageRange: 'Ages 18–22',
+    title: 'College & Trade School',
+    purpose: 'Tuition, housing, books, apprenticeships & vocational programs 100% tax-free.',
+    accounts: ['529_plan', 'utma_ugma'],
+    watchout: 'Parent-owned 529s count minimally (5.64%) on FAFSA vs. 20% for child-owned UTMA/UGMA.',
+    recommendedGoal: 'education_focused',
+    recommendedGoalLabel: 'Education Strategy',
+  },
+  {
+    id: 'young_adult',
+    ageRange: 'Ages 22–30',
+    title: 'First Home, Car & Rollover',
+    purpose: 'Down payment, business launch, or rolling unused 529 funds into a Roth IRA.',
+    accounts: ['utma_ugma', 'taxable_brokerage', '529_plan'],
+    watchout: 'UTMA/UGMA transfers irrevocably to your child at age 18–21; Taxable Brokerage stays in your control.',
+    recommendedGoal: 'maximum_flexibility',
+    recommendedGoalLabel: 'Flexibility Strategy',
+  },
+  {
+    id: 'retirement',
+    ageRange: 'Age 60+',
+    title: 'Tax-Free Lifetime Wealth',
+    purpose: '42+ years of compounding via Custodial Roth IRA, Trump Account IRA & 529 Roth rollover.',
+    accounts: ['trump_account', 'custodial_roth_ira', '529_plan'],
+    watchout: 'Custodial Roth IRA requires documented child earned income (up to $7,500/yr).',
+    recommendedGoal: 'long_term_wealth',
+    recommendedGoalLabel: 'Long-Term Wealth Strategy',
+  },
+];
+
 export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
   inputs,
   onUpdateInputs,
   allocationResults,
 }) => {
-  const formatCurrency = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const selectedStage = LIFE_STAGES.find((s) => s.id === selectedStageId) || null;
+  const highlightedAccounts = new Set<AccountId>(selectedStage ? selectedStage.accounts : []);
 
   const totalMonthlyEquivalent = inputs.monthlyContribution + inputs.yearlyLumpSum / 12;
   const totalAnnualEquivalent = totalMonthlyEquivalent * 12;
+  const pieData = allocationResults
+    .filter((r) => r.percentage > 0)
+    .map((r) => ({
+      id: r.accountId,
+      name: ACCOUNT_DATA[r.accountId].shortName,
+      value: r.percentage,
+      monthly: r.monthlyAmount,
+      color: ACCOUNT_HEX_COLORS[r.accountId],
+    }));
+  const totalAge18 = allocationResults.reduce((s, r) => s + r.projectedAge18Moderate, 0);
+  const totalAge60 = allocationResults.reduce((s, r) => s + r.projectedAge60Moderate, 0);
 
   const customSum = Object.values(inputs.customAllocations).reduce((a: number, b: number) => a + b, 0);
 
@@ -66,16 +130,17 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
     onUpdateInputs({ customAllocations: updated });
   };
 
+  const handleGoalChange = (goal: InvestmentGoal) => {
+    onUpdateInputs({
+      primaryGoal: goal,
+      customAllocations: getGoalDefaultAllocations(goal, inputs.childEarnedIncome),
+    });
+  };
+
   const handleResetToAuto = () => {
-    const defaultAllocs: Record<AccountId, number> = {
-      '529_plan': 45,
-      trump_account: 30,
-      custodial_roth_ira: 15,
-      utma_ugma: 10,
-      coverdell_esa: 0,
-      taxable_brokerage: 0,
-    };
-    onUpdateInputs({ customAllocations: defaultAllocs });
+    onUpdateInputs({
+      customAllocations: getGoalDefaultAllocations(inputs.primaryGoal, inputs.childEarnedIncome),
+    });
   };
 
   return (
@@ -100,10 +165,105 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
               {formatCurrency(totalAnnualEquivalent)}
             </div>
             <div className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 mt-0.5">
-              (${formatCurrency(totalMonthlyEquivalent)}/month)
+              ({formatCurrency(totalMonthlyEquivalent)}/month)
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Visual Life-Stage & Purpose Roadmap: Which Account Is Used For What */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+              <Milestone className="w-4 h-4 text-teal-500" /> When Each Account Unlocks (Reference Guide)
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Click any future milestone to highlight which instruments fund it — and optionally apply its matching strategy below.
+            </p>
+          </div>
+          {selectedStage && (
+            <button
+              type="button"
+              onClick={() => setSelectedStageId(null)}
+              className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline self-start sm:self-auto"
+            >
+              Clear highlight
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {LIFE_STAGES.map((stage, idx) => {
+            const isSelected = selectedStageId === stage.id;
+            return (
+              <button
+                key={stage.id}
+                type="button"
+                onClick={() => setSelectedStageId(isSelected ? null : stage.id)}
+                className={`text-left p-3.5 rounded-xl border transition-all relative flex flex-col justify-between gap-2.5 ${
+                  isSelected
+                    ? 'bg-indigo-50/80 dark:bg-indigo-950/50 border-indigo-500 ring-2 ring-indigo-500/20 shadow-xs'
+                    : 'bg-slate-50/70 dark:bg-slate-800/30 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                      {stage.ageRange}
+                    </span>
+                    {idx < LIFE_STAGES.length - 1 && (
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 hidden lg:block" />
+                    )}
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-white">{stage.title}</div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">{stage.purpose}</p>
+                </div>
+
+                <div className="flex flex-wrap gap-1 pt-1 border-t border-slate-200/60 dark:border-slate-700/50">
+                  {stage.accounts.map((accId) => (
+                    <span
+                      key={accId}
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: ACCOUNT_HEX_COLORS[accId] }}
+                      />
+                      {ACCOUNT_DATA[accId].shortName}
+                    </span>
+                  ))}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {selectedStage && (
+          <div className="p-3 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/60 text-xs text-teal-900 dark:text-teal-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2">
+              <Sparkles className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+              <div>
+                <strong>{selectedStage.title} Key Rule:</strong> {selectedStage.watchout}
+              </div>
+            </div>
+
+            {inputs.primaryGoal === selectedStage.recommendedGoal ? (
+              <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600/15 text-teal-700 dark:text-teal-300 border border-teal-500/40 font-bold text-[11px] self-start sm:self-auto">
+                ✓ {selectedStage.recommendedGoalLabel} Active
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleGoalChange(selectedStage.recommendedGoal)}
+                className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[11px] shadow-xs transition-all self-start sm:self-auto"
+              >
+                <span>Apply {selectedStage.recommendedGoalLabel}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -203,7 +363,16 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
               max="7500"
               step="100"
               value={inputs.childEarnedIncome}
-              onChange={(e) => onUpdateInputs({ childEarnedIncome: Number(e.target.value) })}
+              onChange={(e) => {
+                const nextIncome = Math.max(0, Number(e.target.value) || 0);
+                const crossedThreshold = (inputs.childEarnedIncome <= 0) !== (nextIncome <= 0);
+                onUpdateInputs({
+                  childEarnedIncome: nextIncome,
+                  ...(crossedThreshold
+                    ? { customAllocations: getGoalDefaultAllocations(inputs.primaryGoal, nextIncome) }
+                    : {}),
+                });
+              }}
               className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
             />
             <p className="text-[11px] text-slate-500">
@@ -223,7 +392,7 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                   <button
                     key={g.id}
                     id={`goal-button-${g.id}`}
-                    onClick={() => onUpdateInputs({ primaryGoal: g.id })}
+                    onClick={() => handleGoalChange(g.id)}
                     className={`w-full text-left p-3 rounded-xl border text-xs transition-all flex items-start gap-3 ${
                       isSelected
                         ? 'bg-indigo-50/80 dark:bg-indigo-950/50 border-indigo-500 text-slate-900 dark:text-white shadow-xs ring-1 ring-indigo-500/30'
@@ -267,22 +436,100 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
               )}
             </div>
 
+            {/* Live Visual Allocation Donut & Monthly Dollar Split */}
+            {pieData.length > 0 && (
+              <div className="mt-5 p-4 rounded-xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                <div className="sm:col-span-5 h-44">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <RePieChart>
+                      <Pie
+                        data={pieData}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={44}
+                        outerRadius={70}
+                        paddingAngle={2}
+                      >
+                        {pieData.map((entry) => (
+                          <Cell key={entry.id} fill={entry.color} stroke="none" />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(value: number, _name: string, props: any) => [
+                          `${value}% (${formatCurrency(props.payload.monthly)}/mo)`,
+                          props.payload.name,
+                        ]}
+                        contentStyle={DARK_TOOLTIP_STYLE}
+                      />
+                    </RePieChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="sm:col-span-7 space-y-3">
+                  <div className="space-y-1.5">
+                    {pieData.map((entry) => (
+                      <div key={entry.id} className="flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: entry.color }} />
+                          <span className="font-semibold text-slate-700 dark:text-slate-200">{entry.name}</span>
+                        </div>
+                        <div className="font-mono text-slate-600 dark:text-slate-300">
+                          <strong className="text-slate-900 dark:text-white">{formatCurrency(entry.monthly)}/mo</strong>
+                          <span className="text-slate-400 ml-1.5">({entry.value}%)</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-slate-200 dark:border-slate-800 text-xs">
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Age 18 Projected</span>
+                      <span className="font-mono font-extrabold text-teal-600 dark:text-teal-400">
+                        {formatCurrency(totalAge18)}
+                      </span>
+                    </div>
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Age 60 Projected</span>
+                      <span className="font-mono font-extrabold text-indigo-600 dark:text-indigo-400">
+                        {formatCurrency(totalAge60)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Allocation List */}
             <div className="space-y-4 mt-5">
               {allocationResults.map((res) => {
                 const acc = ACCOUNT_DATA[res.accountId];
+                const isHighlighted = highlightedAccounts.has(res.accountId);
                 return (
                   <div
                     key={res.accountId}
-                    className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-3"
+                    className={`p-4 rounded-xl border space-y-3 transition-all ${
+                      isHighlighted
+                        ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 ring-1 ring-indigo-500/30'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30'
+                    }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className={`w-2.5 h-2.5 rounded-full ${acc.bgColor} border ${acc.borderColor}`} />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: ACCOUNT_HEX_COLORS[res.accountId] }}
+                        />
                         <span className="font-bold text-sm text-slate-900 dark:text-white">{res.accountName}</span>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono">
                           {acc.shortName}
                         </span>
+                        {res.accountId === 'custodial_roth_ira' && inputs.childEarnedIncome <= 0 && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 font-semibold">
+                            Needs Earned Income
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-3 text-xs font-bold">

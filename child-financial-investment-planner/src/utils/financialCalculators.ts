@@ -19,27 +19,49 @@ export function calculateFV(principal: number, monthlyContrib: number, annualRat
 }
 
 /**
+ * Returns the smart default allocation percentages for a given goal and child earned income.
+ * If childEarnedIncome <= 0, Custodial Roth IRA is ineligible (0%) and its share shifts to 529 / Trump Account.
+ */
+export function getGoalDefaultAllocations(
+  primaryGoal: ParentInputs['primaryGoal'],
+  childEarnedIncome: number
+): Record<AccountId, number> {
+  const out = {} as Record<AccountId, number>;
+  (Object.keys(ACCOUNT_DATA) as AccountId[]).forEach((id) => {
+    out[id] = ACCOUNT_DATA[id].defaultAllocationPct[primaryGoal] || 0;
+  });
+
+  if (childEarnedIncome <= 0 && out.custodial_roth_ira > 0) {
+    const rothShare = out.custodial_roth_ira;
+    out.custodial_roth_ira = 0;
+    if (primaryGoal === 'long_term_wealth') {
+      out.trump_account += rothShare;
+    } else if (primaryGoal === 'maximum_flexibility') {
+      out.utma_ugma += rothShare;
+    } else {
+      out['529_plan'] += Math.ceil(rothShare / 2);
+      out.trump_account += Math.floor(rothShare / 2);
+    }
+  }
+  return out;
+}
+
+/**
  * Calculates optimal account distribution percentages and dollar amounts
  */
 export function calculateOptimalAllocation(inputs: ParentInputs): AllocationResult[] {
   const { monthlyContribution, yearlyLumpSum, primaryGoal, customAllocations, childEarnedIncome } = inputs;
   const totalMonthlyEquivalent = monthlyContribution + yearlyLumpSum / 12;
 
-  // Check if user is overriding with custom percentages
   const customSum = Object.values(customAllocations).reduce((a: number, b: number) => a + b, 0);
   const useCustom = Math.abs(customSum - 100) < 0.1;
+  const goalDefaults = getGoalDefaultAllocations(primaryGoal, childEarnedIncome);
 
   const results: AllocationResult[] = [];
 
   (Object.keys(ACCOUNT_DATA) as AccountId[]).forEach((id) => {
     const acc = ACCOUNT_DATA[id];
-    let pct = useCustom ? customAllocations[id] || 0 : acc.defaultAllocationPct[primaryGoal] || 0;
-
-    // Adjust if child has no earned income for Custodial Roth IRA
-    if (id === 'custodial_roth_ira' && childEarnedIncome <= 0 && !useCustom) {
-      // Reallocate Roth IRA percentage to Trump account or 529
-      pct = 0;
-    }
+    const pct = useCustom ? customAllocations[id] || 0 : goalDefaults[id] || 0;
 
     const monthlyAmount = Math.round((totalMonthlyEquivalent * pct) / 100);
     const annualAmount = monthlyAmount * 12;
@@ -97,11 +119,12 @@ export function calculateOptimalAllocation(inputs: ParentInputs): AllocationResu
  * Generates full year-by-year projections from current child age up to age 60
  */
 export function generateYearlyProjections(inputs: ParentInputs): YearProjectionRow[] {
-  const { childCurrentAge, monthlyContribution, yearlyLumpSum, customAllocations, primaryGoal } = inputs;
+  const { childCurrentAge, monthlyContribution, yearlyLumpSum, customAllocations, primaryGoal, childEarnedIncome } = inputs;
   const totalMonthly = monthlyContribution + yearlyLumpSum / 12;
 
   const customSum = Object.values(customAllocations).reduce((a: number, b: number) => a + b, 0);
   const useCustom = Math.abs(customSum - 100) < 0.1;
+  const goalDefaults = getGoalDefaultAllocations(primaryGoal, childEarnedIncome);
 
   const rows: YearProjectionRow[] = [];
 
@@ -123,37 +146,38 @@ export function generateYearlyProjections(inputs: ParentInputs): YearProjectionR
 
   for (let age = childCurrentAge; age <= 60; age++) {
     const yearsElapsed = age - childCurrentAge;
-    const isContributingYears = age < 18; // Contributions active from birth to 18
+    // Age === childCurrentAge is Year 0 (starting point); contributions occur during years leading up to Age 18
+    const isContributingYear = yearsElapsed > 0 && age <= 18;
 
-    const annualContribution = isContributingYears ? totalMonthly * 12 : 0;
+    const annualContribution = isContributingYear ? totalMonthly * 12 : 0;
     totalContributed += annualContribution;
 
-    // Update each account
-    (Object.keys(ACCOUNT_DATA) as AccountId[]).forEach((id) => {
-      const acc = ACCOUNT_DATA[id];
-      const pct = useCustom ? customAllocations[id] || 0 : acc.defaultAllocationPct[primaryGoal] || 0;
-      const accMonthly = isContributingYears ? (totalMonthly * pct) / 100 : 0;
+    // Update each account (Year 0 starts at $0; each subsequent year compounds 1 year with monthly contributions if age <= 18)
+    if (yearsElapsed > 0) {
+      (Object.keys(ACCOUNT_DATA) as AccountId[]).forEach((id) => {
+        const pct = useCustom ? customAllocations[id] || 0 : goalDefaults[id] || 0;
+        const accMonthly = isContributingYear ? (totalMonthly * pct) / 100 : 0;
 
-      // Calculate end of year balance for this account
-      accountBalances[id].conservative = calculateFV(
-        accountBalances[id].conservative,
-        accMonthly,
-        SCENARIO_RATES.conservative.cagr,
-        1
-      );
-      accountBalances[id].moderate = calculateFV(
-        accountBalances[id].moderate,
-        accMonthly,
-        SCENARIO_RATES.moderate.cagr,
-        1
-      );
-      accountBalances[id].optimistic = calculateFV(
-        accountBalances[id].optimistic,
-        accMonthly,
-        SCENARIO_RATES.optimistic.cagr,
-        1
-      );
-    });
+        accountBalances[id].conservative = calculateFV(
+          accountBalances[id].conservative,
+          accMonthly,
+          SCENARIO_RATES.conservative.cagr,
+          1
+        );
+        accountBalances[id].moderate = calculateFV(
+          accountBalances[id].moderate,
+          accMonthly,
+          SCENARIO_RATES.moderate.cagr,
+          1
+        );
+        accountBalances[id].optimistic = calculateFV(
+          accountBalances[id].optimistic,
+          accMonthly,
+          SCENARIO_RATES.optimistic.cagr,
+          1
+        );
+      });
+    }
 
     // Sum overall portfolio balances
     consBalance = Object.values(accountBalances).reduce((sum: number, b) => sum + b.conservative, 0);
@@ -167,12 +191,13 @@ export function generateYearlyProjections(inputs: ParentInputs): YearProjectionR
     // Tax savings estimate (assuming 20% average capital gains / income tax saved on growth)
     const taxSavingsEstimate = Math.round(moderateGrowth * inputs.parentMarginalTaxRate);
 
-    // Rollover accumulations
-    const trumpBalanceAt18Mod = accountBalances['trump_account'].moderate;
+    // Rollover accumulations (accountBalances['trump_account'].moderate already compounds year-by-year past 18)
     const yearsSince18 = Math.max(0, age - 18);
-    const trumpAccountRolloverAccumulation = trumpBalanceAt18Mod * Math.pow(1 + SCENARIO_RATES.moderate.cagr, yearsSince18);
+    const trumpAccountRolloverAccumulation = accountBalances['trump_account'].moderate;
 
-    const secure20RothRolloverAccumulation = 35000 * Math.pow(1 + SCENARIO_RATES.moderate.cagr, yearsSince18);
+    const secure20RothRolloverAccumulation = age >= 18
+      ? Math.min(35000, accountBalances['529_plan'].moderate) * Math.pow(1 + SCENARIO_RATES.moderate.cagr, yearsSince18)
+      : 0;
 
     rows.push({
       age,
