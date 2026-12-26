@@ -58,12 +58,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
       : { label: 'Optimistic Territory (up to 10% CAGR)', badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border-purple-300 dark:border-purple-800' };
 
   const roth529YearsNeeded = Math.ceil(rollover529Amount / 7500);
-  const roth529Territory =
-    rollover529Amount <= 15000
-      ? { label: `Conservative Rollover (~${roth529YearsNeeded} yrs @ $7.5k/yr)`, badgeClass: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 border-sky-300 dark:border-sky-800' }
-      : rollover529Amount <= 25000
-      ? { label: `Moderate Rollover (~${roth529YearsNeeded} yrs @ $7.5k/yr)`, badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800' }
-      : { label: `Optimistic / Max Cap (~${roth529YearsNeeded} yrs @ $7.5k/yr)`, badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border-purple-300 dark:border-purple-800' };
+  const roth529TransferLabel = `${roth529YearsNeeded === 1 ? '1 yr' : `~${roth529YearsNeeded} yrs`} to transfer ($7.5k/yr IRS cap)`;
 
   // 529 Roth Rollover Growth
   const projected529RothAt60 = rollover529Amount * growthMultiplier;
@@ -243,8 +238,8 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                 Rollover Amount from 529 to Roth IRA (Max $35,000)
               </label>
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${roth529Territory.badgeClass}`}>
-                {roth529Territory.label}
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800">
+                {roth529TransferLabel}
               </span>
             </div>
             <input
@@ -292,7 +287,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
         {/* 529 Maximization Checklist */}
         <div className="space-y-3 pt-2">
           <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-            Top 5 Ways to Fully Maximize Your 529 Plan:
+            Top 4 Ways to Fully Maximize Your 529 Plan:
           </h4>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-1">
