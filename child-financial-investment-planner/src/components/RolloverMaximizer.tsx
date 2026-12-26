@@ -277,7 +277,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
                 <CheckCircle className="w-4 h-4 text-emerald-600" /> 2. Utilize 5-Year Superfunding
               </div>
               <p className="text-slate-600 dark:text-slate-400">
-                Gift up to $100,000 at once ($200k joint) without gift tax penalty, front-loading 5 years of compounding!
+                Gift up to $95,000 at once ($190k joint, 2026) without gift tax penalty, front-loading 5 years of compounding!
               </p>
             </div>
 
@@ -379,7 +379,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <a
-            href="https://www.irs.gov/newsroom/irs-issues-guidance-on-secure-20-act-provisions"
+            href="https://www.irs.gov/newsroom/529-plans-questions-and-answers"
             target="_blank"
             rel="noopener noreferrer"
             className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 hover:border-indigo-500 transition-all text-xs group space-y-1.5"
@@ -389,10 +389,10 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
               <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400" />
             </div>
             <div className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-300">
-              IRS SECURE 2.0 Act Guidance
+              IRS 529 Plans Q&amp;A
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Official IRS newsroom breakdown of Section 126 529-to-Roth IRA transfers and eligibility rules.
+              Official IRS Q&amp;A covering 529 qualified expenses, beneficiary changes, and rollover rules.
             </p>
           </a>
 
