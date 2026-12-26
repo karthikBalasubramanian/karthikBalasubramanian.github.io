@@ -43,6 +43,28 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
   const yearsToCompounding60 = 60 - 18; // 42 years from age 18 to 60
   const growthMultiplier = Math.pow(1 + growthRate / 100, yearsToCompounding60);
 
+  const rateTerritory =
+    growthRate <= 5.5
+      ? { label: 'Conservative (5.0%)', badgeClass: 'bg-sky-950 text-sky-300 border-sky-700/60' }
+      : growthRate <= 8.5
+      ? { label: 'Moderate (7.5%)', badgeClass: 'bg-emerald-950 text-emerald-300 border-emerald-700/60' }
+      : { label: 'Optimistic (10.0%)', badgeClass: 'bg-purple-950 text-purple-300 border-purple-700/60' };
+
+  const trumpAge18Territory =
+    trumpAge18Balance <= 145000
+      ? { label: 'Conservative Territory (≤5% CAGR)', badgeClass: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 border-sky-300 dark:border-sky-800' }
+      : trumpAge18Balance <= 190000
+      ? { label: 'Moderate Territory (~7.5% CAGR)', badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800' }
+      : { label: 'Optimistic Territory (up to 10% CAGR)', badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border-purple-300 dark:border-purple-800' };
+
+  const roth529YearsNeeded = Math.ceil(rollover529Amount / 7500);
+  const roth529Territory =
+    rollover529Amount <= 15000
+      ? { label: `Conservative Rollover (~${roth529YearsNeeded} yrs @ $7.5k/yr)`, badgeClass: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 border-sky-300 dark:border-sky-800' }
+      : rollover529Amount <= 25000
+      ? { label: `Moderate Rollover (~${roth529YearsNeeded} yrs @ $7.5k/yr)`, badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800' }
+      : { label: `Optimistic / Max Cap (~${roth529YearsNeeded} yrs @ $7.5k/yr)`, badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 border-purple-300 dark:border-purple-800' };
+
   // 529 Roth Rollover Growth
   const projected529RothAt60 = rollover529Amount * growthMultiplier;
 
@@ -217,9 +239,14 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
         {/* Interactive 529 Rollover Calculator */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-slate-50 dark:bg-slate-800/30 p-6 rounded-xl border border-slate-200 dark:border-slate-800">
           <div className="space-y-4">
-            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-              Rollover Amount from 529 to Roth IRA (Max $35,000)
-            </label>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                Rollover Amount from 529 to Roth IRA (Max $35,000)
+              </label>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${roth529Territory.badgeClass}`}>
+                {roth529Territory.label}
+              </span>
+            </div>
             <input
               id="529-rollover-slider"
               type="range"
@@ -241,8 +268,13 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
 
           <div className="bg-slate-900 text-white p-5 rounded-xl border border-slate-800 flex flex-col justify-between">
             <div>
-              <div className="text-[10px] text-indigo-300 font-bold uppercase tracking-wider">
-                Value at Age 60 (100% Tax-Free)
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-[10px] text-indigo-300 font-bold uppercase tracking-wider">
+                  Value at Age 60 (100% Tax-Free)
+                </div>
+                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${rateTerritory.badgeClass}`}>
+                  {rateTerritory.label}
+                </span>
               </div>
               <div className="text-3xl font-extrabold font-mono text-indigo-400 mt-1">
                 {formatCurrency(projected529RothAt60)}
@@ -320,9 +352,14 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-amber-50/60 dark:bg-amber-950/20 p-6 rounded-xl border border-amber-200 dark:border-amber-900/60">
           <div className="space-y-4">
-            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-              Projected Trump Account Balance at Age 18
-            </label>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                Projected Trump Account Balance at Age 18
+              </label>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${trumpAge18Territory.badgeClass}`}>
+                {trumpAge18Territory.label}
+              </span>
+            </div>
             <input
               id="trump-balance-slider"
               type="range"
@@ -344,8 +381,13 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
 
           <div className="bg-slate-900 text-white p-5 rounded-xl border border-slate-800 flex flex-col justify-between">
             <div>
-              <div className="text-xs text-amber-400 font-bold uppercase tracking-wider">
-                Compounded IRA Value at Age 60
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-xs text-amber-400 font-bold uppercase tracking-wider">
+                  Compounded IRA Value at Age 60
+                </div>
+                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${rateTerritory.badgeClass}`}>
+                  {rateTerritory.label}
+                </span>
               </div>
               <div className="text-3xl font-extrabold font-mono text-amber-300 mt-1">
                 {formatCurrency(projectedTrumpAt60)}
