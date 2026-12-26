@@ -34,7 +34,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
   projectedTrumpAt18 = 0,
 }) => {
   const default529 = Math.min(35000, Math.max(5000, Math.round((projected529At18 || 35000) / 1000) * 1000));
-  const defaultTrump = Math.min(300000, Math.max(5000, Math.round((projectedTrumpAt18 || 175000) / 5000) * 5000));
+  const defaultTrump = Math.min(250000, Math.max(5000, Math.round((projectedTrumpAt18 || 185000) / 5000) * 5000));
 
   const [rollover529Amount, setRollover529Amount] = useState<number>(default529);
   const [trumpAge18Balance, setTrumpAge18Balance] = useState<number>(defaultTrump);
@@ -327,7 +327,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
               id="trump-balance-slider"
               type="range"
               min="5000"
-              max="300000"
+              max="250000"
               step="5000"
               value={trumpAge18Balance}
               onChange={(e) => setTrumpAge18Balance(Number(e.target.value))}
@@ -335,10 +335,10 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
             />
             <div className="flex justify-between text-xs font-mono font-bold text-slate-900 dark:text-white">
               <span>Age 18 Balance: ${trumpAge18Balance.toLocaleString()}</span>
-              <span>Max: $300,000</span>
+              <span>Max: $250,000 (10% CAGR)</span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Maxing $5,000/yr from birth to 18 ($90k principal) grows to ~$187k at 7.5% CAGR. At age 18, funds transition into an IRA and compound untouched until age 60.
+              Maxing $5,000/yr from birth to 18 ($90k principal) grows to ~$189k at 7.5% CAGR or ~$250k at 10% CAGR. At age 18, funds transition into an IRA and compound untouched until age 60.
             </p>
           </div>
 
