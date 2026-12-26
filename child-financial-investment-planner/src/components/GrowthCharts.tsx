@@ -70,7 +70,7 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
           </div>
 
           {/* Age Horizon Selectors */}
-          <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+          <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
             <span className="text-[11px] text-slate-400 font-semibold px-2 uppercase tracking-wider">Timeline:</span>
             <button
               id="horizon-18"
@@ -144,7 +144,7 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
 
       {/* Chart View Mode Controls */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             id="chart-mode-scenarios"
             onClick={() => setChartMode('scenarios')}
@@ -186,7 +186,7 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
         <div className="h-[420px] w-full">
           {chartMode === 'scenarios' && (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 10, right: 30, left: 20, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorCons" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
@@ -254,7 +254,7 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
 
           {chartMode === 'growth_vs_principal' && (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 10, right: 30, left: 20, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
                 <XAxis dataKey="age" tick={{ fontSize: 11 }} />
                 <YAxis
@@ -288,7 +288,7 @@ export const GrowthCharts: React.FC<GrowthChartsProps> = ({ projections, inputs 
 
           {chartMode === 'account_breakdown' && (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 10, right: 30, left: 20, bottom: 0 }}>
+              <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
                 <XAxis dataKey="age" tick={{ fontSize: 11 }} />
                 <YAxis

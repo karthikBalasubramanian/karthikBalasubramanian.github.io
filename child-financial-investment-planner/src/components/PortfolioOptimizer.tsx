@@ -548,7 +548,7 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                           style={{ width: `${res.percentage}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <div className="flex items-center justify-between gap-3 text-[11px] text-slate-400">
                         <span>Adjust manual %:</span>
                         <input
                           id={`custom-slider-${res.accountId}`}
@@ -558,7 +558,7 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                           step="5"
                           value={inputs.customAllocations[res.accountId] ?? res.percentage}
                           onChange={(e) => handleCustomSliderChange(res.accountId, Number(e.target.value))}
-                          className="w-32 accent-indigo-600 cursor-pointer"
+                          className="flex-1 max-w-[160px] accent-indigo-600 cursor-pointer"
                         />
                       </div>
                     </div>
@@ -568,7 +568,7 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                       <div className="text-slate-500 dark:text-slate-400 italic">
                         "{res.recommendationReason}"
                       </div>
-                      <div className="text-right text-slate-600 dark:text-slate-300 font-medium">
+                      <div className="text-left sm:text-right text-slate-600 dark:text-slate-300 font-medium">
                         Age 18 Balance: <strong className="text-indigo-600 dark:text-indigo-400 font-mono">{formatCurrency(res.projectedAge18Moderate)}</strong>
                         <span className="block text-[10px] text-slate-400 font-mono">
                           Age 60 IRA Growth: {formatCurrency(res.projectedAge60Moderate)}

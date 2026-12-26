@@ -18,12 +18,12 @@ import {
 } from 'lucide-react';
 
 const QUADRANT_POSITIONS: Record<AccountId, { x: number; y: number; tag: string }> = {
-  '529_plan': { x: 26, y: 85, tag: 'Education + $35k Roth' },
-  coverdell_esa: { x: 22, y: 58, tag: 'K-12 & College ($2k cap)' },
-  trump_account: { x: 52, y: 76, tag: 'IRA at Age 18 ($5k cap)' },
-  custodial_roth_ira: { x: 78, y: 88, tag: 'Earned Income Required' },
-  utma_ugma: { x: 78, y: 42, tag: 'Child Control at 18–21' },
-  taxable_brokerage: { x: 84, y: 20, tag: 'Parent Control Anytime' },
+  '529_plan': { x: 24, y: 84, tag: 'Education + $35k Roth' },
+  coverdell_esa: { x: 24, y: 56, tag: 'K-12 & College ($2k cap)' },
+  trump_account: { x: 52, y: 74, tag: 'IRA at Age 18 ($5k cap)' },
+  custodial_roth_ira: { x: 76, y: 88, tag: 'Earned Income Required' },
+  utma_ugma: { x: 76, y: 42, tag: 'Child Control at 18–21' },
+  taxable_brokerage: { x: 76, y: 20, tag: 'Parent Control Anytime' },
 };
 
 export const AccountComparisonMatrix: React.FC = () => {
@@ -121,20 +121,20 @@ export const AccountComparisonMatrix: React.FC = () => {
                 type="button"
                 onClick={() => handleSelectAccount(acc.id)}
                 style={{ left: `${pos.x}%`, bottom: `${pos.y}%` }}
-                className={`absolute -translate-x-1/2 translate-y-1/2 px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer shadow-sm ${
+                className={`absolute -translate-x-1/2 translate-y-1/2 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl border text-left transition-all cursor-pointer shadow-sm ${
                   isSelected
                     ? 'bg-slate-900 text-white border-white ring-2 ring-indigo-500 scale-105 z-20'
                     : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border-slate-300 dark:border-slate-700 hover:scale-105 z-10'
                 }`}
               >
-                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <div className="flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
                   <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: ACCOUNT_HEX_COLORS[acc.id] }}
                   />
-                  <span className="text-[11px] font-bold">{acc.shortName}</span>
+                  <span className="text-[10px] sm:text-[11px] font-bold">{acc.shortName}</span>
                 </div>
-                <span className={`block text-[9px] whitespace-nowrap ${isSelected ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>
+                <span className={`hidden sm:block text-[9px] whitespace-nowrap ${isSelected ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>
                   {pos.tag}
                 </span>
               </button>
@@ -145,7 +145,7 @@ export const AccountComparisonMatrix: React.FC = () => {
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl">
           <button
             id="filter-all"
             onClick={() => setFilterTag('all')}

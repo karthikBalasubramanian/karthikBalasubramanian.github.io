@@ -86,7 +86,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
         <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-slate-400">
           <TrendingUp className="w-4 h-4 text-indigo-600" /> Compounding Interest Rate (Age 18 to 60):
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             id="rate-5"
             onClick={() => setGrowthRate(5.0)}
