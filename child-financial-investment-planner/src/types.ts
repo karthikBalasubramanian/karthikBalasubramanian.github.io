@@ -51,6 +51,8 @@ export interface ScenarioRate {
 
 export interface ParentInputs {
   childCurrentAge: number; // 0 to 17
+  parentCurrentAge: number; // 18 to 75 (for Parent 59.5 timeline & Mega Backdoor Roth)
+  hasMegaBackdoorRoth: boolean; // Opt-in: employer 401(k) supports after-tax + Roth conversion
   targetAge1: number; // 18 or 22 (Education/Adulthood)
   targetAge2: number; // 60 (Retirement compounding horizon)
   monthlyContribution: number; // $ per month

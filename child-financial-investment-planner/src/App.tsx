@@ -14,6 +14,8 @@ const STORAGE_KEY = 'kb_child_planner_v1';
 
 const DEFAULT_PARENT_INPUTS: ParentInputs = {
   childCurrentAge: 0,
+  parentCurrentAge: 35,
+  hasMegaBackdoorRoth: false,
   targetAge1: 18,
   targetAge2: 60,
   monthlyContribution: 300,
@@ -57,6 +59,7 @@ function sanitizeObject<T extends Record<string, any>>(
 
 const INPUT_RANGES: Partial<Record<keyof ParentInputs, [number, number]>> = {
   childCurrentAge: [0, 17],
+  parentCurrentAge: [18, 75],
   targetAge1: [1, 30],
   targetAge2: [18, 90],
   monthlyContribution: [0, 100000],
@@ -94,8 +97,9 @@ function loadInitialParentInputs(): ParentInputs {
       return DEFAULT_PARENT_INPUTS;
     })();
 
-    // Step 2 -> Step 3 handoff via URL query params (?monthlySurplus=...&state=...)
+    // Step 1/2 -> Step 3 handoff via URL query params (?monthlySurplus=...&parentAge=...&state=...)
     const surplusParam = params.get('monthlySurplus');
+    const parentAgeParam = params.get('parentAge');
     const stateParam = params.get('state');
     const updates: Partial<ParentInputs> = {};
     if (surplusParam) {
@@ -103,6 +107,12 @@ function loadInitialParentInputs(): ParentInputs {
       if (Number.isFinite(parsedSurplus) && parsedSurplus > 0) {
         // Suggest allocating up to 25% of monthly housing surplus (rounded to $50, min $100)
         updates.monthlyContribution = Math.max(100, Math.min(2500, Math.round((parsedSurplus * 0.25) / 50) * 50));
+      }
+    }
+    if (parentAgeParam) {
+      const parsedAge = parseInt(parentAgeParam, 10);
+      if (Number.isFinite(parsedAge) && parsedAge >= 18 && parsedAge <= 75) {
+        updates.parentCurrentAge = parsedAge;
       }
     }
     if (stateParam && /^[A-Za-z]{2}$/.test(stateParam)) {
@@ -213,7 +223,9 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'comparison' && <AccountComparisonMatrix />}
+        {activeTab === 'comparison' && (
+          <AccountComparisonMatrix inputs={inputs} onUpdateInputs={handleUpdateInputs} />
+        )}
 
         {activeTab === 'projections' && (
           <GrowthCharts projections={projections} inputs={inputs} />

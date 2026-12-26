@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ParentInputs, InvestmentGoal, AllocationResult, AccountId } from '../types';
-import { ACCOUNT_DATA, SCENARIO_RATES } from '../data/accountData';
+import { ACCOUNT_DATA, SCENARIO_RATES, IRS_2027_LIMITS } from '../data/accountData';
 import {
   getGoalDefaultAllocations,
   getMonthlyNeededForTargetFV,
@@ -83,12 +83,24 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
   allocationResults,
 }) => {
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const [showMegaBackdoorDrawer, setShowMegaBackdoorDrawer] = useState<boolean>(inputs.hasMegaBackdoorRoth);
   const selectedStage = LIFE_STAGES.find((s) => s.id === selectedStageId) || null;
   const highlightedAccounts = new Set<AccountId>(selectedStage ? selectedStage.accounts : []);
 
   const totalMonthlyEquivalent = inputs.monthlyContribution + inputs.yearlyLumpSum / 12;
   const totalAnnualEquivalent = totalMonthlyEquivalent * 12;
   const yearsTo18 = Math.max(1, 18 - inputs.childCurrentAge);
+  const parentAge = inputs.parentCurrentAge || 35;
+  const yearsToParent595 = Math.max(0, 59.5 - parentAge);
+  const childAgeAtParent595 = Math.round((inputs.childCurrentAge + yearsToParent595) * 10) / 10;
+  const parent595StageId =
+    childAgeAtParent595 <= 17.5
+      ? 'k12'
+      : childAgeAtParent595 <= 22.5
+      ? 'college'
+      : childAgeAtParent595 <= 35
+      ? 'young_adult'
+      : 'retirement';
   const monthlyFor529Rollover = Math.ceil(
     getMonthlyNeededForTargetFV(35000, SCENARIO_RATES.moderate.cagr, yearsTo18)
   );
@@ -235,6 +247,11 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                       <ArrowRight className="w-3.5 h-3.5 text-slate-400 hidden lg:block" />
                     )}
                   </div>
+                  {inputs.hasMegaBackdoorRoth && parent595StageId === stage.id && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950/80 text-teal-800 dark:text-teal-300 border border-teal-300 dark:border-teal-700">
+                      ★ Parent 59½ unlocks (Child Age {childAgeAtParent595})
+                    </span>
+                  )}
                   <div className="text-sm font-bold text-slate-900 dark:text-white">{stage.title}</div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">{stage.purpose}</p>
                 </div>
@@ -281,6 +298,30 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
+          </div>
+        )}
+
+        {inputs.hasMegaBackdoorRoth && (
+          <div className="p-4 rounded-xl bg-gradient-to-r from-teal-50/90 via-slate-50 to-indigo-50/70 dark:from-teal-950/40 dark:via-slate-900 dark:to-indigo-950/30 border border-teal-300 dark:border-teal-800/70 space-y-2 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="font-bold text-teal-900 dark:text-teal-200 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                <span>
+                  Parent 59½ Timeline: You unlock 100% tax-free Mega Backdoor Roth access when your child is{' '}
+                  <strong className="font-mono underline">Age {childAgeAtParent595}</strong>
+                </span>
+              </div>
+              <span className="text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-teal-600/15 text-teal-800 dark:text-teal-300 border border-teal-500/40 self-start sm:self-auto">
+                2027 §415(c) Cap: {formatCurrency(IRS_2027_LIMITS.total415c)}/yr
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
+              With a <strong>2027 {formatCurrency(IRS_2027_LIMITS.total415c)} total 401(k) limit</strong> (minus your {formatCurrency(IRS_2027_LIMITS.employee401k)} deferral &amp; employer match), your Mega Backdoor Roth stays <strong>100% parent-controlled</strong>, counts as <strong>0% on FAFSA</strong>, and has zero education lock-in.{' '}
+              <span className="text-teal-800 dark:text-teal-300 font-semibold">
+                Pre-59½ Tip:
+              </span>{' '}
+              Roll converted after-tax funds into a <strong>Roth IRA</strong> (not left inside a Roth 401k) so your converted principal can be pulled <strong>first, tax- &amp; penalty-free</strong> before 59½ without Roth 401(k) pro-rata taxes.
+            </p>
           </div>
         )}
       </div>
@@ -427,6 +468,72 @@ export const PortfolioOptimizer: React.FC<PortfolioOptimizerProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Progressive Disclosure: Optional Parent Mega Backdoor Roth (after child plan is set) */}
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowMegaBackdoorDrawer((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 hover:border-teal-400 transition-all text-left"
+            >
+              <div>
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                  <span>Optional: Employer Mega Backdoor Roth?</span>
+                  {inputs.hasMegaBackdoorRoth && (
+                    <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full bg-teal-600 text-white">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Compare parent-controlled 2027 {formatCurrency(IRS_2027_LIMITS.total415c)} 401(k) → Roth IRA alongside child accounts
+                </p>
+              </div>
+              <span className="text-xs font-bold text-teal-600 dark:text-teal-400 shrink-0">
+                {showMegaBackdoorDrawer ? 'Hide' : 'Explore'}
+              </span>
+            </button>
+
+            {showMegaBackdoorDrawer && (
+              <div className="mt-3 p-3.5 rounded-xl bg-teal-50/50 dark:bg-teal-950/25 border border-teal-200 dark:border-teal-800/60 space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex justify-between items-center text-xs gap-2">
+                    <label className="font-semibold text-slate-700 dark:text-slate-300">Parent Current Age</label>
+                    <span className="font-bold font-mono text-teal-700 dark:text-teal-400 text-xs">
+                      Age {parentAge} <span className="text-slate-500 font-sans font-normal">→ 59½ at Child Age {childAgeAtParent595}</span>
+                    </span>
+                  </div>
+                  <input
+                    id="parent-age-slider"
+                    type="range"
+                    min="22"
+                    max="65"
+                    step="1"
+                    value={parentAge}
+                    onChange={(e) => onUpdateInputs({ parentCurrentAge: Number(e.target.value) })}
+                    className="w-full accent-teal-600 cursor-pointer"
+                  />
+                </div>
+
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inputs.hasMegaBackdoorRoth}
+                    onChange={(e) => onUpdateInputs({ hasMegaBackdoorRoth: e.target.checked })}
+                    className="mt-0.5 accent-teal-600 rounded cursor-pointer"
+                  />
+                  <div className="text-xs leading-snug">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      Overlay Parent 59½ Timeline &amp; 2×2 Matrix Comparison
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Keeps your child sliders intact while showing when your own tax-free Roth unlocks (0% FAFSA, 100% parent control).
+                    </p>
+                  </div>
+                </label>
+              </div>
+            )}
           </div>
         </div>
 

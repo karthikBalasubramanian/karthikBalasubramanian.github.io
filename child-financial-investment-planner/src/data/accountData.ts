@@ -1,4 +1,94 @@
-import { AccountInfo, AccountId, ScenarioRate } from '../types';
+import { AccountInfo, AccountId, ScenarioRate, ReferenceLink } from '../types';
+
+/** Official 2027 IRS Retirement & Gift Limits (IRS Notice 2026-66) */
+export const IRS_2027_LIMITS = {
+  employee401k: 25500,
+  total415c: 75000,
+  catchup50: 8500,
+  superCatchup60to63: 11750,
+  rothCatchupFicaThreshold: 155000,
+  iraMax: 7500,
+  iraCatchup50: 1100,
+  giftExclusion: 20000,
+  superfund529Individual: 100000,
+  superfund529Joint: 200000,
+} as const;
+
+export interface MegaBackdoorRothInfo {
+  id: 'mega_backdoor_roth';
+  name: string;
+  shortName: string;
+  badge: string;
+  colorHex: string;
+  bgColor: string;
+  borderColor: string;
+  annualLimit: string;
+  taxTreatment: string;
+  ageOfControl: string;
+  flexibility: 'High';
+  description: string;
+  bestFor: string;
+  pros: string[];
+  cons: string[];
+  keyRules: string[];
+  officialLinks: ReferenceLink[];
+}
+
+export const MEGA_BACKDOOR_ROTH_INFO: MegaBackdoorRothInfo = {
+  id: 'mega_backdoor_roth',
+  name: 'Parent Mega Backdoor Roth (401k → Roth IRA)',
+  shortName: 'Mega Backdoor Roth',
+  badge: 'Parent-Controlled • $75k 2027 Cap',
+  colorHex: '#14b8a6',
+  bgColor: 'bg-teal-50 dark:bg-teal-950/30',
+  borderColor: 'border-teal-300 dark:border-teal-700',
+  annualLimit: '$75,000 total 401(k) §415(c) cap in 2027 (minus $25.5k deferral & match)',
+  taxTreatment: '100% Tax-Free growth & withdrawals at Parent Age 59½; converted basis accessible earlier via Roth IRA',
+  ageOfControl: 'Parent maintains 100% control for life (no mandatory handoff)',
+  flexibility: 'High',
+  description:
+    'Employer-sponsored after-tax 401(k) contributions converted immediately into a Roth IRA / Roth 401(k). For parents in their 30s–40s, funds unlock 100% tax-free right around college, grad school, or a child’s first home — with 0% FAFSA asset impact.',
+  bestFor:
+    'Parents whose employer 401(k) offers after-tax contributions + in-plan Roth conversion or in-service Roth IRA rollovers.',
+  pros: [
+    'Massive 2027 capacity: up to $75,000 total 401(k) additions (§415(c)), plus $8,500 catch-up at 50+ ($11,750 ages 60–63)',
+    '100% parent control forever — no age 18/21 irrevocable handoff like UTMA/UGMA or Trump Account',
+    '0% FAFSA asset impact (retirement accounts are excluded from federal financial aid formulas)',
+    'Zero education lock-in: spend tax-free at Parent Age 59½ on college, first home, wedding, or your own retirement',
+    'When rolled into a Roth IRA, converted after-tax principal comes out first, tax- and penalty-free even before 59½',
+  ],
+  cons: [
+    'Requires an employer 401(k) that explicitly allows voluntary after-tax contributions AND in-service Roth conversions/rollovers (~15–20% of employers)',
+    'If left inside a Roth 401(k), withdrawals before 59½ are pro-rata (mixing basis with taxable/penalized earnings) — roll to a Roth IRA for clean early access',
+    'Does not offer an upfront state tax deduction (unlike 529 plans in 30+ states outside CA)',
+  ],
+  keyRules: [
+    '2027 Headroom Formula: After-Tax Room = $75,000 − (Employee 401k up to $25,500 + Employer Match).',
+    'Same-Day / Automated Conversion: Convert after-tax dollars immediately so pre-conversion earnings stay near $0 (avoiding taxes & the 5-year taxable-conversion penalty clock).',
+    'Roth 401(k) vs. Roth IRA Early Access: Always roll converted MBDR funds into a Roth IRA before taking any pre-59½ principal withdrawal so IRS ordering rules let basis come out first.',
+    '2027 Mandatory Roth Catch-Up: Earners age 50+ with >$155,000 prior-year FICA wages must make catch-up contributions on a Roth basis.',
+  ],
+  officialLinks: [
+    {
+      title: 'IRS Retirement Topics: 401(k) & §415(c) Contribution Limits',
+      url: 'https://www.irs.gov/retirement-plans/plan-participant-employee/retirement-topics-ira-contribution-limits',
+      source: 'IRS.gov',
+      description: 'Official IRS retirement contribution and rollover guidelines.',
+    },
+    {
+      title: 'IRS Publication 590-B: Roth IRA Ordering & Distribution Rules',
+      url: 'https://www.irs.gov/publications/p590b',
+      source: 'IRS.gov',
+      description: 'Official IRS ordering rules for withdrawing contributions and converted basis from a Roth IRA before 59½.',
+    },
+    {
+      title: 'IRS Roth IRAs Overview',
+      url: 'https://www.irs.gov/retirement-plans/roth-iras',
+      source: 'IRS.gov',
+      description: 'IRS rules on Roth IRA tax-free growth and qualified withdrawals at age 59½.',
+    },
+  ],
+};
 
 export const SCENARIO_RATES: Record<'conservative' | 'moderate' | 'optimistic', ScenarioRate> = {
   conservative: {

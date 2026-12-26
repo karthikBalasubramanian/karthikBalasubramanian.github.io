@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ACCOUNT_DATA } from '../data/accountData';
-import { AccountId } from '../types';
+import { ACCOUNT_DATA, MEGA_BACKDOOR_ROTH_INFO } from '../data/accountData';
+import { AccountId, ParentInputs } from '../types';
 import { ACCOUNT_HEX_COLORS } from '../utils/formatters';
 import {
   Check,
@@ -17,17 +17,27 @@ import {
   Zap,
 } from 'lucide-react';
 
+type MatrixAccountId = AccountId | 'mega_backdoor_roth';
+
+interface AccountComparisonMatrixProps {
+  inputs: ParentInputs;
+  onUpdateInputs: (updated: Partial<ParentInputs>) => void;
+}
+
 const QUADRANT_POSITIONS: Record<AccountId, { x: number; y: number; tag: string }> = {
   '529_plan': { x: 24, y: 84, tag: 'Education + $35k Roth' },
   coverdell_esa: { x: 24, y: 56, tag: 'K-12 & College ($2k cap)' },
-  trump_account: { x: 52, y: 74, tag: 'IRA at Age 18 ($5k cap)' },
-  custodial_roth_ira: { x: 76, y: 88, tag: 'Earned Income Required' },
+  trump_account: { x: 50, y: 72, tag: 'IRA at Age 18 ($5k cap)' },
+  custodial_roth_ira: { x: 74, y: 76, tag: 'Earned Income Required' },
   utma_ugma: { x: 76, y: 42, tag: 'Child Control at 18–21' },
   taxable_brokerage: { x: 76, y: 20, tag: 'Parent Control Anytime' },
 };
 
-export const AccountComparisonMatrix: React.FC = () => {
-  const [selectedAccountId, setSelectedAccountId] = useState<AccountId>('529_plan');
+export const AccountComparisonMatrix: React.FC<AccountComparisonMatrixProps> = ({
+  inputs,
+  onUpdateInputs,
+}) => {
+  const [selectedAccountId, setSelectedAccountId] = useState<MatrixAccountId>('529_plan');
   const [filterTag, setFilterTag] = useState<'all' | 'tax_free' | 'rollover_eligible' | 'high_flexibility'>('all');
 
   const accounts = Object.values(ACCOUNT_DATA);
@@ -39,9 +49,12 @@ export const AccountComparisonMatrix: React.FC = () => {
     return true;
   });
 
-  const selectedAcc = ACCOUNT_DATA[selectedAccountId];
+  const selectedAcc =
+    selectedAccountId === 'mega_backdoor_roth'
+      ? MEGA_BACKDOOR_ROTH_INFO
+      : ACCOUNT_DATA[selectedAccountId];
 
-  const handleSelectAccount = (accId: AccountId) => {
+  const handleSelectAccount = (accId: MatrixAccountId) => {
     setSelectedAccountId(accId);
     setTimeout(() => {
       document.getElementById('deep-dive-inspector')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -76,6 +89,20 @@ export const AccountComparisonMatrix: React.FC = () => {
               Click any account bubble to inspect its rules below. Combining a top-left tax shield with a right-side flexible account gives the best of both worlds.
             </p>
           </div>
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 text-xs font-bold text-teal-800 dark:text-teal-300 cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={inputs.hasMegaBackdoorRoth}
+              onChange={(e) => {
+                const next = e.target.checked;
+                onUpdateInputs({ hasMegaBackdoorRoth: next });
+                if (next) setSelectedAccountId('mega_backdoor_roth');
+                else if (selectedAccountId === 'mega_backdoor_roth') setSelectedAccountId('529_plan');
+              }}
+              className="accent-teal-600 cursor-pointer"
+            />
+            <span>Include Parent Mega Backdoor Roth ($75k 2027 Cap)</span>
+          </label>
         </div>
 
         <div className="relative w-full h-72 sm:h-80 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 overflow-hidden">
@@ -140,6 +167,31 @@ export const AccountComparisonMatrix: React.FC = () => {
               </button>
             );
           })}
+
+          {/* Optional Parent Mega Backdoor Roth Bubble (Top-Right: Max Tax-Free + High Flexibility + 100% Parent Control) */}
+          {inputs.hasMegaBackdoorRoth && (
+            <button
+              type="button"
+              onClick={() => handleSelectAccount('mega_backdoor_roth')}
+              style={{ left: '78%', bottom: '92%' }}
+              className={`absolute -translate-x-1/2 translate-y-1/2 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl border text-left transition-all cursor-pointer shadow-md ${
+                selectedAccountId === 'mega_backdoor_roth'
+                  ? 'bg-teal-700 text-white border-white ring-2 ring-teal-400 scale-105 z-30'
+                  : 'bg-teal-50 dark:bg-teal-950 text-teal-900 dark:text-teal-100 border-teal-400 dark:border-teal-600 hover:scale-105 z-20'
+              }`}
+            >
+              <div className="flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
+                <span
+                  className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: MEGA_BACKDOOR_ROTH_INFO.colorHex }}
+                />
+                <span className="text-[10px] sm:text-[11px] font-extrabold">★ Mega Backdoor Roth</span>
+              </div>
+              <span className={`hidden sm:block text-[9px] whitespace-nowrap ${selectedAccountId === 'mega_backdoor_roth' ? 'text-teal-100' : 'text-teal-700 dark:text-teal-300'}`}>
+                Parent Control • $75k 2027 Cap
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
