@@ -207,13 +207,8 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
 
               {/* Salary Input */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-600 flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-600 flex items-center gap-1 whitespace-nowrap">
                   <span>Gross Salary ({inputs.payFrequency === 'annual' ? 'Annual' : 'Biweekly'})</span>
-                  <span className="text-[10px] text-[#1ab394] font-mono font-bold">
-                    {inputs.payFrequency === 'biweekly'
-                      ? `$${(inputs.grossSalary * 26).toLocaleString()}/yr`
-                      : `$${Math.round(inputs.grossSalary / 26).toLocaleString()}/bw`}
-                  </span>
                 </label>
                 <div className="relative">
                   <span className="absolute left-3 top-2.5 text-slate-400 font-bold">$</span>
@@ -225,6 +220,11 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                     placeholder="e.g. 5000"
                   />
                 </div>
+                <p className="text-[11px] text-[#1ab394] font-mono font-bold">
+                  {inputs.payFrequency === 'biweekly'
+                    ? `≈ $${Math.round(inputs.grossSalary * 26).toLocaleString()}/yr`
+                    : `≈ $${Math.round(inputs.grossSalary / 26).toLocaleString()}/bw`}
+                </p>
               </div>
 
               {/* US State Selector */}
@@ -287,7 +287,7 @@ export const IncomeAndTaxInputs: React.FC<IncomeAndTaxInputsProps> = ({
                     max={90}
                     value={inputs.age}
                     onChange={(e) => onChange({ age: parseInt(e.target.value) || 30 })}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl py-2 px-3 text-sm text-white font-mono font-medium focus:outline-none focus:border-indigo-500"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 text-sm text-slate-900 font-mono font-medium focus:outline-none focus:border-[#1ab394]"
                   />
                 </div>
               </div>
