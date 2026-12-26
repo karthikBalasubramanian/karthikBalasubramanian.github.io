@@ -8,8 +8,6 @@ import {
   Sparkles,
   ShieldCheck,
   Building2,
-  DollarSign,
-  Calendar,
   Calculator,
   Baby,
   Share2,
@@ -25,8 +23,6 @@ interface HeaderProps {
   onReset: () => void;
   activeTab: string;
   setActiveTab: (tab: string) => void;
-  projectedAge18Mod: number;
-  projectedAge60Mod: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -37,8 +33,6 @@ export const Header: React.FC<HeaderProps> = ({
   onReset,
   activeTab,
   setActiveTab,
-  projectedAge18Mod,
-  projectedAge60Mod,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -47,8 +41,6 @@ export const Header: React.FC<HeaderProps> = ({
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
-  const formatCurrency = (val: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 
   const navTabs = [
     { id: 'optimizer', label: 'Portfolio Allocator', icon: Calculator },
@@ -60,23 +52,23 @@ export const Header: React.FC<HeaderProps> = ({
   ];
 
   return (
-    <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-50 shadow-xl text-slate-100">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <header className="bg-slate-900 border-b border-slate-800 md:sticky md:top-0 z-50 shadow-xl text-slate-100">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           
           {/* Logo & Brand Title */}
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500 via-teal-600 to-indigo-600 flex items-center justify-center text-white font-black shadow-lg">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-cyan-500 via-teal-600 to-indigo-600 flex items-center justify-center text-white font-black shadow-lg shrink-0">
               <Baby className="w-5 h-5 text-white" />
             </div>
-            <div>
-              <h1 className="text-base sm:text-lg font-extrabold text-white tracking-tight leading-none flex items-center gap-2">
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-lg font-extrabold text-white tracking-tight leading-tight flex items-center gap-2 flex-wrap">
                 <span>Child Financial Investment Planner</span>
                 <span className="text-[10px] font-mono uppercase bg-teal-500/20 text-teal-300 border border-teal-500/30 px-2 py-0.5 rounded-full">
                   Step 3 of 3
                 </span>
               </h1>
-              <p className="text-xs text-slate-400 font-medium">
+              <p className="hidden sm:block text-xs text-slate-400 font-medium">
                 Personal Wealth Operating System • 18-Year 529, Custodial IRA &amp; Trump Account Engine
               </p>
             </div>
@@ -117,55 +109,10 @@ export const Header: React.FC<HeaderProps> = ({
 
         </div>
 
-        {/* Quick Highlights Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3 pt-3 border-t border-slate-800/80 text-xs">
-          
-          <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Monthly Budget</span>
-              <span className="text-sm font-bold font-mono text-emerald-300">
-                {formatCurrency(inputs.monthlyContribution)}<span className="text-[10px] font-normal text-slate-400">/mo</span>
-              </span>
-            </div>
-            <DollarSign className="w-4 h-4 text-emerald-400" />
-          </div>
-
-          <div className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Child Age</span>
-              <span className="text-sm font-bold font-mono text-slate-200">
-                {inputs.childCurrentAge} <span className="text-[10px] font-normal text-slate-400">yrs old</span>
-              </span>
-            </div>
-            <Calendar className="w-4 h-4 text-amber-400" />
-          </div>
-
-          <div className="bg-slate-950 border border-teal-800/60 p-2.5 rounded-xl flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase font-bold text-teal-400 block">Age 18 College Fund</span>
-              <span className="text-sm font-bold font-mono text-teal-300">
-                {formatCurrency(projectedAge18Mod)}
-              </span>
-            </div>
-            <GraduationCap className="w-4 h-4 text-teal-400" />
-          </div>
-
-          <div className="bg-slate-950 border border-indigo-800/60 p-2.5 rounded-xl flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase font-bold text-indigo-400 block">Age 60 IRA Retirement</span>
-              <span className="text-sm font-bold font-mono text-indigo-300">
-                {formatCurrency(projectedAge60Mod)}
-              </span>
-            </div>
-            <TrendingUp className="w-4 h-4 text-indigo-400" />
-          </div>
-
-        </div>
-
         {/* Navigation Tabs Sub-bar & Actions */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-3 pt-2.5 border-t border-slate-800/80">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 mt-3 pt-2.5 border-t border-slate-800/80">
           
-          <nav className="flex space-x-1 overflow-x-auto py-0.5 no-scrollbar">
+          <nav className="flex items-center gap-1 overflow-x-auto sm:flex-wrap py-0.5 no-scrollbar -mx-1 px-1">
             {navTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -187,7 +134,7 @@ export const Header: React.FC<HeaderProps> = ({
             })}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             {/* State Tax Rule Selector */}
             <select
               id="state-tax-rule-select"

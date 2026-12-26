@@ -66,7 +66,7 @@ Under Section 126 of the SECURE 2.0 Act, if your child does not attend college o
 **2. Key Eligibility Requirements for the Rollover:**
 * The 529 account must have been open for at least **15 years**.
 * Rolled-over funds (and earnings) must have been in the 529 account for at least **5 years**.
-* Rollovers are subject to annual Roth IRA contribution limits ($7,500/year in 2027).
+* Rollovers are subject to annual Roth IRA contribution limits ($7,500/year in 2026).
 * The child must have compensation/earned income equal to or exceeding the rollover amount in that year.
 
 **3. Action Plan for $${monthly}/month ($${annual}/year):**

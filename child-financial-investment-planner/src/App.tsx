@@ -8,7 +8,7 @@ import { GrowthCharts } from './components/GrowthCharts';
 import { RolloverMaximizer } from './components/RolloverMaximizer';
 import { SpreadsheetGrid } from './components/SpreadsheetGrid';
 import { AIAdvisorTab } from './components/AIAdvisorTab';
-import { Github, ExternalLink, Globe } from 'lucide-react';
+import { Github, ExternalLink, Globe, Baby } from 'lucide-react';
 
 const STORAGE_KEY = 'kb_child_planner_v1';
 
@@ -23,9 +23,9 @@ const DEFAULT_PARENT_INPUTS: ParentInputs = {
   childEarnedIncome: 0,
   state: 'NY',
   customAllocations: {
-    '529_plan': 45,
-    trump_account: 30,
-    custodial_roth_ira: 15,
+    '529_plan': 53,
+    trump_account: 37,
+    custodial_roth_ira: 0,
     utma_ugma: 10,
     coverdell_esa: 0,
     taxable_brokerage: 0,
@@ -148,7 +148,6 @@ export default function App() {
   const projections = useMemo(() => generateYearlyProjections(inputs), [inputs]);
 
   const age18Row = projections.find((p) => p.age === 18) || projections[projections.length - 1];
-  const age60Row = projections.find((p) => p.age === 60) || projections[projections.length - 1];
 
   // CSV Export Handler
   const handleExportCSV = () => {
@@ -202,8 +201,6 @@ export default function App() {
         onReset={handleReset}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        projectedAge18Mod={age18Row.moderateBalance}
-        projectedAge60Mod={age60Row.moderateBalance}
       />
 
       {/* Main Content Area */}
@@ -222,7 +219,13 @@ export default function App() {
           <GrowthCharts projections={projections} inputs={inputs} />
         )}
 
-        {activeTab === 'rollover' && <RolloverMaximizer inputs={inputs} />}
+        {activeTab === 'rollover' && (
+          <RolloverMaximizer
+            inputs={inputs}
+            projected529At18={age18Row.accountBalances['529_plan']?.moderate || 0}
+            projectedTrumpAt18={age18Row.accountBalances['trump_account']?.moderate || 0}
+          />
+        )}
 
         {activeTab === 'spreadsheet' && (
           <SpreadsheetGrid
@@ -240,8 +243,8 @@ export default function App() {
       <footer className="mt-12 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-8 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <div className="w-5 h-5 bg-indigo-600 rounded flex items-center justify-center text-white font-bold text-[10px]">
-              J
+            <div className="w-5 h-5 bg-teal-600 rounded flex items-center justify-center text-white">
+              <Baby className="w-3.5 h-3.5" />
             </div>
             <span className="font-semibold text-slate-800 dark:text-slate-200">
               Child Financial Investment Planner

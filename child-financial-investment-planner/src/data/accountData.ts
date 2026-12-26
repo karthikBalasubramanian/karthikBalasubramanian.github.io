@@ -30,7 +30,7 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
     color: 'emerald',
     bgColor: 'bg-emerald-50 dark:bg-emerald-950/30',
     borderColor: 'border-emerald-200 dark:border-emerald-800',
-    annualLimit: '$20,000/yr (2027 Gift tax limit) or $100,000 superfund',
+    annualLimit: '$19,000/yr (2026 gift tax exclusion) or $95,000 5-yr superfund',
     taxTreatment: '100% Tax-Free growth & withdrawals for qualified education + State tax deduction',
     ageOfControl: 'Parent maintains control indefinitely (Beneficiary changed anytime)',
     flexibility: 'Education Only',
@@ -43,7 +43,7 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
       'SECURE 2.0 Act: Up to $35,000 lifetime rollover to child Roth IRA (no tax/penalty)',
       'State tax deduction or credit in over 30 states',
       'Parent retains full control of the account; beneficiary can be transferred to siblings',
-      'Superfunding option: Contribute up to $100k per parent ($200k joint) upfront using 5-year gift rule',
+      'Superfunding option: Contribute up to $95k per parent ($190k joint) upfront using the 5-year gift rule (2026)',
     ],
     cons: [
       'Non-qualified withdrawals incur income tax + 10% penalty on earnings (waived for scholarships)',
@@ -51,7 +51,7 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
       'Roth IRA rollover requires 15-year account age and annual IRA contribution limits',
     ],
     keyRules: [
-      'SECURE 2.0 Roth Rollover: Account must be open for 15+ years; earnings/contributions subject to annual IRA cap ($7,500/yr in 2027 up to $35,000 lifetime max).',
+      'SECURE 2.0 Roth Rollover: Account must be open for 15+ years; earnings/contributions subject to annual IRA cap ($7,500/yr in 2026 up to $35,000 lifetime max).',
       'K-12 Expense Limit: Up to $10,000 per year per student for private elementary or high school tuition.',
       'Student Loan Repayment: Up to $10,000 lifetime limit per beneficiary.',
     ],
@@ -69,10 +69,10 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
         description: 'U.S. Securities and Exchange Commission overview of 529 plan options and fees.',
       },
       {
-        title: 'IRS Guidance on SECURE 2.0 Act (529-to-Roth Rollovers)',
-        url: 'https://www.irs.gov/newsroom/irs-issues-guidance-on-secure-20-act-provisions',
+        title: 'IRS 529 Plans: Questions and Answers',
+        url: 'https://www.irs.gov/newsroom/529-plans-questions-and-answers',
         source: 'IRS.gov',
-        description: 'Official tax rules governing Section 126 tax-free transfers from 529 plans into Roth IRAs.',
+        description: 'Official IRS Q&A covering 529 qualified expenses, beneficiary rules, and rollover provisions.',
       },
     ],
     defaultAllocationPct: {
@@ -117,22 +117,22 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
     ],
     officialLinks: [
       {
-        title: 'U.S. Congress & Treasury: Child Wealth Accounts Legislation',
-        url: 'https://www.congress.gov/',
-        source: 'Congress.gov',
-        description: 'Legislative frameworks and tax policy proposals regarding tax-advantaged accounts for children.',
-      },
-      {
-        title: 'IRS Publication 590-A: Individual Retirement Arrangements (IRAs)',
+        title: 'IRS Publication 590-A: Contributions to Individual Retirement Arrangements (IRAs)',
         url: 'https://www.irs.gov/publications/p590a',
         source: 'IRS.gov',
-        description: 'Official IRS rules governing IRA rollovers, age thresholds, and lifetime tax-deferred growth.',
+        description: 'Official IRS rules governing IRA contributions, rollovers, and lifetime tax-advantaged growth.',
       },
       {
-        title: 'TreasuryDirect: U.S. Savings & Custodial Account Frameworks',
-        url: 'https://www.treasurydirect.gov/',
-        source: 'TreasuryDirect.gov',
-        description: 'U.S. Department of the Treasury resources on child wealth accounts and government-backed savings.',
+        title: 'IRS Retirement Topics: IRA Contribution Limits',
+        url: 'https://www.irs.gov/retirement-plans/plan-participant-employee/retirement-topics-ira-contribution-limits',
+        source: 'IRS.gov',
+        description: 'Official IRS annual contribution caps and rollover rules for Traditional and Roth IRAs.',
+      },
+      {
+        title: 'IRS Publication 590-B: Distributions from Individual Retirement Arrangements (IRAs)',
+        url: 'https://www.irs.gov/publications/p590b',
+        source: 'IRS.gov',
+        description: 'Official IRS distribution rules, early withdrawal exceptions, and retirement age thresholds.',
       },
     ],
     defaultAllocationPct: {
@@ -150,7 +150,7 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
     color: 'purple',
     bgColor: 'bg-purple-50 dark:bg-purple-950/30',
     borderColor: 'border-purple-200 dark:border-purple-800',
-    annualLimit: 'Up to 100% of earned income ($7,500 max in 2027)',
+    annualLimit: 'Up to 100% of earned income ($7,500 max in 2026)',
     taxTreatment: '100% Tax-Free growth & 100% Tax-Free qualified withdrawals in retirement',
     ageOfControl: 'Age 18 or 21 (transfers to standard Roth IRA)',
     flexibility: 'High',
@@ -167,7 +167,7 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
     ],
     cons: [
       'Strict Requirement: Child MUST have legitimate, documented earned income',
-      'Subject to annual IRA limits ($7,500 in 2027 or earned income amount, whichever is lower)',
+      'Subject to annual IRA limits ($7,500 in 2026 or earned income amount, whichever is lower)',
       'Requires income records (Form 1040, W-2, or detailed self-employment log)',
     ],
     keyRules: [
@@ -177,22 +177,22 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
     ],
     officialLinks: [
       {
-        title: 'IRS Publication 590-A: Contributions to Individual Retirement Arrangements',
-        url: 'https://www.irs.gov/publications/p590a',
+        title: 'IRS Roth IRAs Overview & Eligibility',
+        url: 'https://www.irs.gov/retirement-plans/roth-iras',
         source: 'IRS.gov',
-        description: 'IRS requirements for minor IRA eligibility, earned income limits, and contribution thresholds.',
+        description: 'Official IRS rules on Roth IRA contributions, earned income eligibility, and tax-free qualified withdrawals.',
       },
       {
-        title: 'SEC Investor.gov: Roth IRAs for Minors',
-        url: 'https://www.investor.gov/introduction-investing/investing-basics/investment-products/retirement-accounts/roth-iras',
+        title: 'SEC Investor.gov: Roth IRA Glossary & Basics',
+        url: 'https://www.investor.gov/introduction-investing/investing-basics/glossary/roth-ira',
         source: 'SEC / Investor.gov',
-        description: 'Securities and Exchange Commission guide on opening and managing a Roth IRA for a working minor child.',
+        description: 'Securities and Exchange Commission overview of Roth IRA accounts and tax-free compounding.',
       },
       {
-        title: 'IRS Topic No. 451: Earned Income Guidelines',
+        title: 'IRS Topic No. 451: Individual Retirement Arrangements (IRAs)',
         url: 'https://www.irs.gov/taxtopics/tc451',
         source: 'IRS.gov',
-        description: 'Tax rules defining earned income for family business wages, household labor, and self-employment.',
+        description: 'Official IRS summary of Traditional and Roth IRA compensation requirements and contribution rules.',
       },
     ],
     defaultAllocationPct: {
@@ -210,8 +210,8 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
     color: 'blue',
     bgColor: 'bg-blue-50 dark:bg-blue-950/30',
     borderColor: 'border-blue-200 dark:border-blue-800',
-    annualLimit: 'Unlimited ($20,000/yr per donor 2027 gift tax exclusion)',
-    taxTreatment: 'Kiddie Tax rules (First $1,400 tax-free, next $1,400 at child rate, rest at parent rate)',
+    annualLimit: 'Unlimited ($19,000/yr per donor 2026 gift tax exclusion)',
+    taxTreatment: 'Kiddie Tax rules (First $1,350 tax-free, next $1,350 at child rate, rest at parent rate)',
     ageOfControl: 'Age 18, 21, or 25 depending on state laws',
     flexibility: 'High',
     secure20Eligible: false,
@@ -221,19 +221,19 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
     pros: [
       'Zero contribution limits (save as much as you want)',
       'Zero restrictions on how funds are spent (must benefit the child)',
-      'First $1,400 of unearned income is completely tax-free every year',
-      'Next $1,400 is taxed at the child’s low tax rate',
+      'First $1,350 of unearned income is completely tax-free every year (2026)',
+      'Next $1,350 is taxed at the child’s low tax rate',
       'Can hold stocks, ETFs, mutual funds, bonds, real estate, and digital assets',
     ],
     cons: [
       'Child receives 100% irrevocable ownership and control at age 18/21',
-      'Unearned income over $2,800 per year is taxed at the parent’s marginal income tax rate (Kiddie Tax)',
+      'Unearned income over $2,700 per year is taxed at the parent’s marginal income tax rate (Kiddie Tax)',
       'Impacts financial aid eligibility more heavily than 529 plans (counted as 20% child asset)',
     ],
     keyRules: [
       'Irrevocable Gift: Once deposited, funds legally belong to the child and cannot be taken back by parents.',
       'Age of Majority: Custodianship terminates at age 18, 21, or 25 depending on state statute.',
-      'Kiddie Tax: Tax brackets adjust annually (2027: $0-$1,400 0%, $1,400-$2,800 child rate, >$2,800 parent rate).',
+      'Kiddie Tax: Tax brackets adjust annually (2026: $0–$1,350 at 0%, $1,350–$2,700 at child rate, >$2,700 at parent rate).',
     ],
     officialLinks: [
       {
@@ -243,10 +243,16 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
         description: 'Official IRS rules explaining threshold amounts, child rates, and parent marginal tax rate calculations.',
       },
       {
-        title: 'SEC Investor.gov Bulletin: Custodial Accounts (UGMA/UTMA)',
-        url: 'https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins/custodial-accounts',
+        title: 'SEC Investor.gov: Custodial Accounts (UGMA/UTMA)',
+        url: 'https://www.investor.gov/introduction-investing/investing-basics/glossary/custodial-account',
         source: 'SEC / Investor.gov',
-        description: 'SEC summary of legal transfer rules, state age of majority transitions, and fiduciary custodian duties.',
+        description: 'SEC summary of custodial account transfer rules, age of majority, and fiduciary custodian duties.',
+      },
+      {
+        title: 'IRS Gift Tax Annual Exclusion Rules',
+        url: 'https://www.irs.gov/businesses/small-businesses-self-employed/gift-tax',
+        source: 'IRS.gov',
+        description: 'Official IRS annual gift tax exclusion thresholds and reporting rules for gifts to minors.',
       },
     ],
     defaultAllocationPct: {
@@ -346,9 +352,9 @@ export const ACCOUNT_DATA: Record<AccountId, AccountInfo> = {
       },
       {
         title: 'SEC Investor.gov: Understanding Brokerage Accounts',
-        url: 'https://www.investor.gov/introduction-investing/investing-basics/how-stock-market-works/brokerage-accounts',
+        url: 'https://www.investor.gov/introduction-investing/investing-basics/glossary/brokerage-account',
         source: 'SEC / Investor.gov',
-        description: 'SEC guide to standard taxable investment accounts, trust arrangements, and fee considerations.',
+        description: 'SEC guide to standard taxable brokerage accounts, ownership, and fee considerations.',
       },
     ],
     defaultAllocationPct: {
