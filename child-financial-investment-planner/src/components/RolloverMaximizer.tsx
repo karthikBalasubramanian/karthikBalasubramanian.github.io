@@ -34,7 +34,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
   projectedTrumpAt18 = 0,
 }) => {
   const default529 = Math.min(35000, Math.max(5000, Math.round((projected529At18 || 35000) / 1000) * 1000));
-  const defaultTrump = Math.min(300000, Math.max(50000, Math.round((projectedTrumpAt18 || 175000) / 5000) * 5000));
+  const defaultTrump = Math.min(300000, Math.max(5000, Math.round((projectedTrumpAt18 || 175000) / 5000) * 5000));
 
   const [rollover529Amount, setRollover529Amount] = useState<number>(default529);
   const [trumpAge18Balance, setTrumpAge18Balance] = useState<number>(defaultTrump);
@@ -318,7 +318,7 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-amber-950/20 p-6 rounded-xl border border-amber-200 dark:border-amber-900/60">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-amber-50/60 dark:bg-amber-950/20 p-6 rounded-xl border border-amber-200 dark:border-amber-900/60">
           <div className="space-y-4">
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
               Projected Trump Account Balance at Age 18
@@ -326,19 +326,19 @@ export const RolloverMaximizer: React.FC<RolloverMaximizerProps> = ({
             <input
               id="trump-balance-slider"
               type="range"
-              min="50000"
+              min="5000"
               max="300000"
               step="5000"
               value={trumpAge18Balance}
               onChange={(e) => setTrumpAge18Balance(Number(e.target.value))}
               className="w-full accent-amber-600 cursor-pointer"
             />
-            <div className="flex justify-between text-xs font-bold text-slate-900 dark:text-white">
+            <div className="flex justify-between text-xs font-mono font-bold text-slate-900 dark:text-white">
               <span>Age 18 Balance: ${trumpAge18Balance.toLocaleString()}</span>
-              <span>($5,000/yr for 18 yrs)</span>
+              <span>Max: $300,000</span>
             </div>
-            <p className="text-[11px] text-slate-500">
-              At age 18, funds transition into an IRA. If left untouched until age 60 (without adding another dollar), compounding takes over!
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Maxing $5,000/yr from birth to 18 ($90k principal) grows to ~$187k at 7.5% CAGR. At age 18, funds transition into an IRA and compound untouched until age 60.
             </p>
           </div>
 
