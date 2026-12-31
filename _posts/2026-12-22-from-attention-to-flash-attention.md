@@ -111,7 +111,7 @@ Instead of four separate kernels bouncing `(N, N)` matrices through HBM, FlashAt
 
 Just like we tiled matrix multiplication in [Part 3](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/), we split `Q`, `K`, and `V` into small blocks ("tiles") sized to fit inside each SM's fast on-chip **Shared Memory (up to 228 KB/SM)** and register file.
 
-Following the modern FlashAttention schedule:
+Following the cleaner **FlashAttention-2** loop schedule (we will contrast this with FlashAttention-1's original loop order in Part 6):
 - We assign each SM a **tile of $Q$ ($Q_i$)**. That SM owns the exact same output rows of **$O_i$**, initialized to zero in `FP32` registers.
 - Inside a loop, the SM streams small **tiles of $K$ ($K_j$) and $V$ ($V_j$)** from HBM into Shared Memory one pair at a time *(as many SMs run different $Q_i$ tiles in parallel, the H100's 50 MB L2 cache naturally serves reused $K_j, V_j$ tiles)*.
 - Every **matrix multiplication**—both **$S_{ij} = Q_i K_j^T$** and **$\tilde{P}_{ij} \cdot V_j$** (using the unnormalized tile weights $\tilde{P}_{ij}$)—runs on the **Tensor Cores**, using the same `mma.sync`, register fragments, `ldmatrix`, and XOR-swizzled Shared Memory mechanics from [Part 4](/posts/beyond-cuda-cores-inside-tensor-cores/) (or Hopper's 4-warp `wgmma`).
@@ -216,11 +216,11 @@ store_to_HBM(O, tile=i, O_i)
 
 ---
 
-### What's Next: The FlashAttention Optimization Ladder
+### What's Next: From FlashAttention-1 to FlashAttention-4
 
-What we walked through here is the **core idea** behind FlashAttention. Just like our [CUDA GEMM ladder](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/) showed that a naive tiled kernel leaves huge performance on the table, a real high-speed FlashAttention kernel piles on another ladder of optimizations—**skipping masked causal tiles**, **deferred division and warp partitioning (FlashAttention-2)**, **hardware-async memory copies (`TMA`) and Hopper `wgmma` pipelining (FlashAttention-3)**, and **FP8**.
+What we walked through here is the **core idea** behind FlashAttention—using the cleaner **FlashAttention-2** outer-`Q` loop schedule and deferred softmax division. Just like our [CUDA GEMM ladder](/posts/every-fix-moves-the-bottleneck-cuda-gemm-ladder/) showed that fixing one bottleneck immediately exposes the next, FlashAttention had to be redesigned three more times as NVIDIA moved from **Ampere** to **Hopper** to **Blackwell**.
 
-In the next post, we will climb that **FlashAttention ladder** step by step—with real numbers and profiling showing how each optimization pushes attention closer to the H100's Tensor Core ceiling.
+In [Part 6](/posts/from-flash-attention-1-to-4-hardware-co-design/), we trace that full evolution from first principles: why FlashAttention-1's `Split-K` left SMs underutilized, how FlashAttention-2 fixed it with `Split-Q`, how FlashAttention-3 choreographed Hopper's `TMA` and `wgmma` warp groups into a ping-pong dance, and why Blackwell's `2.3×` faster Tensor Cores forced FlashAttention-4 to move accumulators into **Tensor Memory (`TMEM`)** and offload softmax exponentials onto CUDA cores.
 
 ---
 
